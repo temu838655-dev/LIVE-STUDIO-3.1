@@ -1,6 +1,8 @@
-# LIVE-STUDIO-3.1 — HUY STUDIO MOBILE
+# LIVE STUDIO 3.1
 
 Android mini vocal studio combining live voice processing, karaoke playback and multitrack-style recording workflows.
+
+**Android app display name:** LIVE STUDIO 3.1
 
 ## Product direction
 
@@ -23,6 +25,7 @@ Android mini vocal studio combining live voice processing, karaoke playback and 
 
 ## Technical baseline
 
+- Application label: `LIVE STUDIO 3.1`
 - Package: `com.huydayy.livestudio`
 - Minimum Android: API 26 (Android 8.0)
 - Compile / target SDK: 35
