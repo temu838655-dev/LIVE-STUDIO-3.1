@@ -12,16 +12,26 @@ Android mini vocal studio combining live voice processing, karaoke playback and 
 
 ## Current implementation status
 
-### Phase 1 — Android foundation (in progress)
+### Phase 1 — Android foundation (implemented; CI verification in progress)
 
 - Android application scaffold using Kotlin and Jetpack Compose.
 - Dark studio dashboard.
 - Runtime microphone permission flow.
 - Audio input/output device enumeration using Android AudioManager.
 - Device hot-plug callbacks.
+- In-app microphone monitor prototype using Android `AudioRecord` and `AudioTrack` at 48 kHz mono PCM.
+- Optional platform Acoustic Echo Canceler and Noise Suppressor when available.
+- Audio focus handling and restoration of the previous communication audio mode when monitoring stops.
 - GitHub Actions debug build, unit-test and lint workflow.
 
-**Important:** Device enumeration is not audio capture or real-time DSP. Auto-Tune, pitch detection, EQ, reverb, karaoke playback and recording are not marked complete yet.
+### Phase 2 — Audio monitor prototype (in progress)
+
+- Start/stop microphone monitoring from the dashboard.
+- Live monitor state and microphone permission handling.
+- Headphone safety guidance to reduce acoustic feedback.
+- Lifecycle-safe shutdown and cleanup of audio resources.
+
+**Important:** This is an in-app monitoring prototype, not yet a production low-latency DSP engine. It does not replace the microphone input of YouTube, TikTok or arbitrary third-party apps. Auto-Tune, pitch detection, EQ, reverb, karaoke playback and recording are not marked complete yet.
 
 ## Technical baseline
 
@@ -40,8 +50,8 @@ The workflow is located at `.github/workflows/android-ci.yml`. It builds a debug
 
 ## Planned engineering phases
 
-1. Audio device discovery and routing diagnostics.
-2. Native low-latency audio engine (AAudio / Oboe) and safe monitoring.
+1. Complete audio device discovery and routing diagnostics.
+2. Production low-latency audio engine (AAudio / Oboe), route selection and measured latency.
 3. DSP plugin chain: gate, EQ, compressor, de-esser, reverb and delay.
 4. Pitch detection and pitch correction with formant-aware processing.
 5. In-app karaoke playback, key transpose and harmony.
