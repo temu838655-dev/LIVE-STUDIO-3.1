@@ -205,7 +205,6 @@ class AudioMonitorEngine(context: Context) {
                 }
             }
             worker = null
-            if (!running) publish("Đã dừng nghe thử")
         }
     }
 
