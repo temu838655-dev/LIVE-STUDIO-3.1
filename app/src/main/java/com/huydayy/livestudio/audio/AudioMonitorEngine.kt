@@ -48,7 +48,7 @@ class AudioMonitorEngine(context: Context) {
     private var noiseSuppressor: NoiseSuppressor? = null
 
     fun start(onState: (String) -> Unit) {
-        if (running) return
+        if (running || worker?.isAlive == true) return
         stateListener = onState
         running = true
         publish("Đang khởi động microphone…")
@@ -77,6 +77,7 @@ class AudioMonitorEngine(context: Context) {
 
     private fun runMonitor() {
         var focusGranted = false
+        var modeChanged = false
         try {
             val sampleRate = 48_000
             val inputMin = AudioRecord.getMinBufferSize(
@@ -120,6 +121,7 @@ class AudioMonitorEngine(context: Context) {
 
             previousAudioMode = audioManager.mode
             audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            modeChanged = true
 
             val inputBuffer = max(inputMin * 2, sampleRate / 5)
             val outputBuffer = max(outputMin * 2, sampleRate / 5)
@@ -187,7 +189,7 @@ class AudioMonitorEngine(context: Context) {
                 }
             }
         } catch (error: Exception) {
-            publish("Lỗi âm thanh: ${error.message ?: "không xác định"}")
+            if (running) publish("Lỗi âm thanh: ${error.message ?: "không xác định"}")
         } finally {
             running = false
             releaseAudioObjects()
@@ -195,12 +197,15 @@ class AudioMonitorEngine(context: Context) {
                 focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
             }
             focusRequest = null
-            try {
-                audioManager.mode = previousAudioMode
-            } catch (_: Exception) {
-                // Audio mode may no longer be available during shutdown.
+            if (modeChanged) {
+                try {
+                    audioManager.mode = previousAudioMode
+                } catch (_: Exception) {
+                    // Audio mode may no longer be available during shutdown.
+                }
             }
             worker = null
+            if (!running) publish("Đã dừng nghe thử")
         }
     }
 
