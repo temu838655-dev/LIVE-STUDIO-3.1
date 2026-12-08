@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.huydayy.livestudio.audio.AudioDeviceMonitor
+import com.huydayy.livestudio.audio.AudioMonitorEngine
 import com.huydayy.livestudio.audio.StudioAudioDevice
 
 private val StudioBackground = Color(0xFF080B14)
@@ -54,6 +55,9 @@ class MainActivity : ComponentActivity() {
         val deviceMonitor = AudioDeviceMonitor(this)
 
         setContent {
+            val monitorEngine = remember { AudioMonitorEngine(this@MainActivity) }
+            var monitorStatus by remember { mutableStateOf("Chưa bật nghe thử") }
+            var monitorActive by remember { mutableStateOf(false) }
             var devices by remember { mutableStateOf(deviceMonitor.readDevices()) }
             var microphonePermission by remember {
                 mutableStateOf(
@@ -76,6 +80,10 @@ class MainActivity : ComponentActivity() {
                 onDispose { deviceMonitor.stop() }
             }
 
+            DisposableEffect(monitorEngine) {
+                onDispose { monitorEngine.stop() }
+            }
+
             MaterialTheme(
                 colorScheme = darkColorScheme(
                     primary = StudioBlue,
@@ -93,8 +101,21 @@ class MainActivity : ComponentActivity() {
                     StudioDashboard(
                         devices = devices,
                         microphonePermission = microphonePermission,
+                        monitorStatus = monitorStatus,
+                        monitorActive = monitorActive,
                         onCheckMicrophone = {
-                            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            if (!microphonePermission) {
+                                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            } else if (monitorActive) {
+                                monitorEngine.stop()
+                                monitorActive = false
+                                monitorStatus = "Đã dừng nghe thử"
+                            } else {
+                                monitorEngine.start { status ->
+                                    monitorStatus = status
+                                    monitorActive = status == "Đang nghe thử"
+                                }
+                            }
                         }
                     )
                 }
@@ -107,6 +128,8 @@ class MainActivity : ComponentActivity() {
 private fun StudioDashboard(
     devices: List<StudioAudioDevice>,
     microphonePermission: Boolean,
+    monitorStatus: String,
+    monitorActive: Boolean,
     onCheckMicrophone: () -> Unit
 ) {
     val inputs = devices.filter { it.isInput }
@@ -163,8 +186,11 @@ private fun StudioDashboard(
                     colors = ButtonDefaults.buttonColors(containerColor = StudioBlue)
                 ) {
                     Text(
-                        if (microphonePermission) "LÀM MỚI THIẾT BỊ ÂM THANH"
-                        else "KIỂM TRA MICROPHONE",
+                        when {
+                            !microphonePermission -> "CẤP QUYỀN MICROPHONE"
+                            monitorActive -> "DỪNG NGHE THỬ"
+                            else -> "BẮT ĐẦU NGHE THỬ"
+                        },
                         fontWeight = FontWeight.Bold
                     )
                 }
