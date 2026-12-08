@@ -194,6 +194,17 @@ private fun StudioDashboard(
                         fontWeight = FontWeight.Bold
                     )
                 }
+                Text(
+                    monitorStatus,
+                    color = if (monitorActive) StudioMint else StudioMuted,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    "Nên dùng tai nghe để tránh hú/rít khi nghe microphone qua loa.",
+                    color = StudioMuted,
+                    fontSize = 11.sp
+                )
             }
         }
 
