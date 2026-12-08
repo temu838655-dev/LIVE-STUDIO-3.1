@@ -24,8 +24,8 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      # GitHub-hosted Ubuntu runners already include the Android SDK.
+      # Avoid the extra installer step, which can fail on SDK repository metadata.
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -44,6 +44,6 @@ jobs:
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: live-studio-debug-apk
+          name: live-studio-3-1-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
