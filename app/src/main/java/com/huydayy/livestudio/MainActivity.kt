@@ -121,7 +121,7 @@ private fun StudioDashboard(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                text = "HUY STUDIO",
+                text = "LIVE STUDIO 3.1",
                 color = Color.White,
                 fontSize = 27.sp,
                 fontWeight = FontWeight.Black
