@@ -1,0 +1,252 @@
+package com.huydayy.livestudio
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import com.huydayy.livestudio.audio.AudioDeviceMonitor
+import com.huydayy.livestudio.audio.StudioAudioDevice
+
+private val StudioBackground = Color(0xFF080B14)
+private val StudioSurface = Color(0xFF111827)
+private val StudioBlue = Color(0xFF438BFF)
+private val StudioMint = Color(0xFF39D6B0)
+private val StudioMuted = Color(0xFF9AA8BD)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val deviceMonitor = AudioDeviceMonitor(this)
+
+        setContent {
+            var devices by remember { mutableStateOf(deviceMonitor.readDevices()) }
+            var microphonePermission by remember {
+                mutableStateOf(
+                    ContextCompat.checkSelfPermission(
+                        this,
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                )
+            }
+
+            val permissionLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestPermission()
+            ) { granted ->
+                microphonePermission = granted
+                devices = deviceMonitor.readDevices()
+            }
+
+            DisposableEffect(deviceMonitor) {
+                deviceMonitor.start { devices = deviceMonitor.readDevices() }
+                onDispose { deviceMonitor.stop() }
+            }
+
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    primary = StudioBlue,
+                    secondary = StudioMint,
+                    background = StudioBackground,
+                    surface = StudioSurface,
+                    onBackground = Color.White,
+                    onSurface = Color.White
+                )
+            ) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = StudioBackground
+                ) {
+                    StudioDashboard(
+                        devices = devices,
+                        microphonePermission = microphonePermission,
+                        onCheckMicrophone = {
+                            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun StudioDashboard(
+    devices: List<StudioAudioDevice>,
+    microphonePermission: Boolean,
+    onCheckMicrophone: () -> Unit
+) {
+    val inputs = devices.filter { it.isInput }
+    val outputs = devices.filterNot { it.isInput }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(StudioBackground)
+            .padding(horizontal = 20.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = "HUY STUDIO",
+                color = Color.White,
+                fontSize = 27.sp,
+                fontWeight = FontWeight.Black
+            )
+            Text(
+                text = "MOBILE VOCAL WORKSTATION",
+                color = StudioMuted,
+                fontSize = 11.sp,
+                letterSpacing = 2.sp
+            )
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = StudioSurface)
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("SMART STUDIO", color = StudioMint, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "Phòng thu của bạn,
+ngay trong điện thoại.",
+                    color = Color.White,
+                    fontSize = 23.sp,
+                    lineHeight = 29.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "Bước đầu: kiểm tra thiết bị âm thanh trước khi kích hoạt xử lý giọng hát.",
+                    color = StudioMuted,
+                    fontSize = 13.sp
+                )
+                Button(
+                    onClick = onCheckMicrophone,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = StudioBlue)
+                ) {
+                    Text(
+                        if (microphonePermission) "LÀM MỚI THIẾT BỊ ÂM THANH"
+                        else "KIỂM TRA MICROPHONE",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            StatusTile("INPUT", inputs.size.toString(), Modifier.weight(1f))
+            StatusTile("OUTPUT", outputs.size.toString(), Modifier.weight(1f))
+            StatusTile("MIC", if (microphonePermission) "SẴN SÀNG" else "CHƯA CẤP QUYỀN", Modifier.weight(1.3f))
+        }
+
+        Text("THIẾT BỊ ĐẦU VÀO", color = StudioMint, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        DeviceList(devices = inputs, emptyText = "Chưa phát hiện thiết bị đầu vào.")
+
+        Text("THIẾT BỊ ĐẦU RA", color = StudioBlue, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        DeviceList(devices = outputs, emptyText = "Chưa phát hiện thiết bị đầu ra.")
+
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            "PHASE 1 • AUDIO DEVICE FOUNDATION",
+            color = StudioMuted,
+            fontSize = 10.sp,
+            letterSpacing = 1.sp,
+            modifier = Modifier.align(Alignment.CenterHorizontally)
+        )
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun StatusTile(label: String, value: String, modifier: Modifier = Modifier) {
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = StudioSurface)
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Text(label, color = StudioMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Text(value, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun DeviceList(devices: List<StudioAudioDevice>, emptyText: String) {
+    if (devices.isEmpty()) {
+        Text(emptyText, color = StudioMuted, fontSize = 12.sp)
+    } else {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height((devices.size.coerceAtMost(3) * 58).dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(devices, key = { "${it.id}-${it.isInput}" }) { device ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = StudioSurface)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(device.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(device.type, color = StudioMuted, fontSize = 11.sp)
+                        }
+                        Text("ID ${device.id}", color = StudioMint, fontSize = 10.sp)
+                    }
+                }
+            }
+        }
+    }
+}

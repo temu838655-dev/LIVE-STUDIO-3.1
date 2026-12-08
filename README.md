@@ -1,1 +1,50 @@
-# LIVE-STUDIO-3.1
+# LIVE-STUDIO-3.1 — HUY STUDIO MOBILE
+
+Android mini vocal studio combining live voice processing, karaoke playback and multitrack-style recording workflows.
+
+## Product direction
+
+- **Live Voice:** low-latency microphone monitoring and supported audio routing. Android does not allow a normal app to inject processed microphone audio into every other app; compatibility depends on the device, audio route and target app.
+- **Karaoke Studio:** in-app backing-track playback with vocal processing under the app's audio-session control.
+- **Professional Recording:** projects, vocal presets, recording and export.
+
+## Current implementation status
+
+### Phase 1 — Android foundation (in progress)
+
+- Android application scaffold using Kotlin and Jetpack Compose.
+- Dark studio dashboard.
+- Runtime microphone permission flow.
+- Audio input/output device enumeration using Android AudioManager.
+- Device hot-plug callbacks.
+- GitHub Actions debug build, unit-test and lint workflow.
+
+**Important:** Device enumeration is not audio capture or real-time DSP. Auto-Tune, pitch detection, EQ, reverb, karaoke playback and recording are not marked complete yet.
+
+## Technical baseline
+
+- Package: `com.huydayy.livestudio`
+- Minimum Android: API 26 (Android 8.0)
+- Compile / target SDK: 35
+- Kotlin + Jetpack Compose
+- Java 17
+- Android Gradle Plugin 8.7.3
+- Gradle 8.9
+
+## Build in GitHub Actions
+
+The workflow is located at `.github/workflows/android-ci.yml`. It builds a debug APK, runs unit tests and Android lint, then uploads the APK as an Actions artifact.
+
+## Planned engineering phases
+
+1. Audio device discovery and routing diagnostics.
+2. Native low-latency audio engine (AAudio / Oboe) and safe monitoring.
+3. DSP plugin chain: gate, EQ, compressor, de-esser, reverb and delay.
+4. Pitch detection and pitch correction with formant-aware processing.
+5. In-app karaoke playback, key transpose and harmony.
+6. Recording, non-destructive processing, project and preset persistence.
+7. Mini controls, accessibility, device compatibility and release hardening.
+
+## Audio compatibility notes
+
+A connected headset only provides an input when it exposes a microphone endpoint. Bluetooth hands-free routes can have higher latency and lower capture/playback quality than wired or USB audio. The app must report the selected route and measured/estimated behavior rather than promise a universal latency value.
