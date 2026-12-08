@@ -145,8 +145,7 @@ private fun StudioDashboard(
             ) {
                 Text("SMART STUDIO", color = StudioMint, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "Phòng thu của bạn,
-ngay trong điện thoại.",
+                    "Phòng thu của bạn,\nngay trong điện thoại.",
                     color = Color.White,
                     fontSize = 23.sp,
                     lineHeight = 29.sp,
