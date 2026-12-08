@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -139,7 +141,8 @@ private fun StudioDashboard(
         modifier = Modifier
             .fillMaxSize()
             .background(StudioBackground)
-            .padding(horizontal = 20.dp, vertical = 18.dp),
+            .padding(horizontal = 20.dp, vertical = 18.dp)
+            .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -214,7 +217,7 @@ private fun StudioDashboard(
         ) {
             StatusTile("INPUT", inputs.size.toString(), Modifier.weight(1f))
             StatusTile("OUTPUT", outputs.size.toString(), Modifier.weight(1f))
-            StatusTile("MIC", if (microphonePermission) "SẴN SÀNG" else "CHƯA CẤP QUYỀN", Modifier.weight(1.3f))
+            StatusTile("MIC", when { !microphonePermission -> "CHƯA CẤP QUYỀN"; monitorActive -> "ĐANG NGHE"; else -> "SẴN SÀNG" }, Modifier.weight(1.3f))
         }
 
         Text("THIẾT BỊ ĐẦU VÀO", color = StudioMint, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -225,7 +228,7 @@ private fun StudioDashboard(
 
         Spacer(modifier = Modifier.height(2.dp))
         Text(
-            "PHASE 1 • AUDIO DEVICE FOUNDATION",
+            "AUDIO MONITOR • PREVIEW",
             color = StudioMuted,
             fontSize = 10.sp,
             letterSpacing = 1.sp,
