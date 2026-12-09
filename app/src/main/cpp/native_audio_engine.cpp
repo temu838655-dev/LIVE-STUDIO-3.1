@@ -159,6 +159,7 @@ public:
         constexpr uint64_t kMaxCallbackFrames = 4096;
         const float micGain = microphoneGainMilli_.load(std::memory_order_relaxed) * 0.001f;
         const float musicGain = musicGainMilli_.load(std::memory_order_relaxed) * 0.001f;
+        const float targetPitchRatio = pitchRatioMicro_.load(std::memory_order_relaxed) * 0.000001f;
         const bool dspEnabled = dspEnabled_.load(std::memory_order_acquire) != 0;
         const float lowGain = dspLowGainMilli_.load(std::memory_order_relaxed) * 0.001f;
         const float midGain = dspMidGainMilli_.load(std::memory_order_relaxed) * 0.001f;
@@ -194,8 +195,12 @@ public:
                 const float mic = micSample * micGain;
                 const uint64_t stereoIndex = frame * kOutputChannels;
                 const uint64_t outputIndex = (processed + frame) * kOutputChannels;
-                const float leftMix = mic + playbackScratch_[stereoIndex] * musicGain;
-                const float rightMix = mic + playbackScratch_[stereoIndex + 1] * musicGain;
+                const auto shifted = processBackingTrackFrame(
+                    playbackScratch_[stereoIndex], playbackScratch_[stereoIndex + 1],
+                    targetPitchRatio
+                );
+                const float leftMix = mic + shifted[0] * musicGain;
+                const float rightMix = mic + shifted[1] * musicGain;
                 // Smooth master ceiling avoids the harsh hard-clipping caused by
                 // summing a loud backing track and a hot microphone.
                 output[outputIndex] = leftMix / (1.0f + std::fabs(leftMix) * 0.18f);
@@ -262,6 +267,12 @@ public:
         );
     }
 
+    void setPitchSemitones(float semitones) noexcept {
+        const float bounded = std::clamp(semitones, -12.0f, 12.0f);
+        const float ratio = std::pow(2.0f, bounded / 12.0f);
+        pitchRatioMicro_.store(static_cast<int32_t>(ratio * 1'000'000.0f), std::memory_order_relaxed);
+    }
+
     void setDspSettings(
         bool enabled, float lowDb, float midDb, float highDb,
         float gateDb, float compressorDb, float ratio, float deEsser,
@@ -288,6 +299,56 @@ public:
     }
 
 private:
+    // Dual-head granular pitch shifter for the backing track only. Two Hann-crossfaded
+    // delay taps move at a ratio derived from semitones; the source tempo is preserved.
+    // All storage is fixed-size and the state is owned by the Oboe output callback.
+    std::array<float, 8192> pitchDelayLeft_{};
+    std::array<float, 8192> pitchDelayRight_{};
+    uint32_t pitchWriteIndex_ = 0;
+    float pitchPhase_ = 0.0f;
+    float smoothedPitchRatio_ = 1.0f;
+
+    float readPitchTap(const std::array<float, 8192>& buffer, float delay) const noexcept {
+        const float readPosition = static_cast<float>(pitchWriteIndex_) - delay;
+        const float wrapped = readPosition < 0.0f ? readPosition + 8192.0f : readPosition;
+        const uint32_t indexA = static_cast<uint32_t>(wrapped) & 8191u;
+        const uint32_t indexB = (indexA + 1u) & 8191u;
+        const float fraction = wrapped - std::floor(wrapped);
+        return buffer[indexA] + (buffer[indexB] - buffer[indexA]) * fraction;
+    }
+
+    std::array<float, 2> processBackingTrackFrame(
+        float left, float right, float targetRatio
+    ) noexcept {
+        constexpr float kDepth = 2048.0f;
+        constexpr float kMaximumDelay = 4096.0f;
+        constexpr float kMinimumDelay = 64.0f;
+        pitchDelayLeft_[pitchWriteIndex_] = left;
+        pitchDelayRight_[pitchWriteIndex_] = right;
+        smoothedPitchRatio_ += 0.0015f * (targetRatio - smoothedPitchRatio_);
+        if (std::fabs(smoothedPitchRatio_ - 1.0f) < 0.0005f &&
+            std::fabs(targetRatio - 1.0f) < 0.0005f) {
+            pitchWriteIndex_ = (pitchWriteIndex_ + 1u) & 8191u;
+            return {left, right};
+        }
+        pitchPhase_ += (smoothedPitchRatio_ - 1.0f) / kDepth;
+        pitchPhase_ -= std::floor(pitchPhase_);
+        float phaseB = pitchPhase_ + 0.5f;
+        phaseB -= std::floor(phaseB);
+        const float delayA = std::clamp(kMaximumDelay - pitchPhase_ * kDepth,
+                                        kMinimumDelay, kMaximumDelay);
+        const float delayB = std::clamp(kMaximumDelay - phaseB * kDepth,
+                                        kMinimumDelay, kMaximumDelay);
+        const float weightA = 0.5f - 0.5f * std::cos(6.28318530718f * pitchPhase_);
+        const float weightB = 1.0f - weightA;
+        const float outLeft = readPitchTap(pitchDelayLeft_, delayA) * weightA +
+                              readPitchTap(pitchDelayLeft_, delayB) * weightB;
+        const float outRight = readPitchTap(pitchDelayRight_, delayA) * weightA +
+                               readPitchTap(pitchDelayRight_, delayB) * weightB;
+        pitchWriteIndex_ = (pitchWriteIndex_ + 1u) & 8191u;
+        return {outLeft, outRight};
+    }
+
     void resetDspState() noexcept {
         resetDspEnvelopeState();
         echoDelay_.fill(0.0f);
@@ -409,6 +470,7 @@ private:
     // 64-bit Android ABIs; gain resolution remains 0.001x.
     std::atomic<int32_t> microphoneGainMilli_{1000};
     std::atomic<int32_t> musicGainMilli_{1000};
+    std::atomic<int32_t> pitchRatioMicro_{1'000'000};
     std::atomic<int32_t> dspEnabled_{0};
     std::atomic<int32_t> dspLowGainMilli_{1000};
     std::atomic<int32_t> dspMidGainMilli_{1000};
@@ -491,6 +553,13 @@ Java_com_huydayy_livestudio_audio_OboeMixerEngine_nativeSetGains(
     if (StudioMixer* mixer = fromHandle(handle)) {
         mixer->setGains(microphoneGain, musicGain);
     }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_huydayy_livestudio_audio_OboeMixerEngine_nativeSetPitchSemitones(
+    JNIEnv* /*env*/, jobject /*thiz*/, jlong handle, jfloat semitones
+) {
+    if (StudioMixer* mixer = fromHandle(handle)) mixer->setPitchSemitones(semitones);
 }
 
 extern "C" JNIEXPORT void JNICALL
