@@ -45,12 +45,23 @@ public:
         for (uint64_t i = 0; i < copied; ++i) {
             destination[i] = samples_[(readIndex + i) & (Capacity - 1)];
         }
-        readIndex_.store(readIndex + static_cast<uint32_t>(copied), std::memory_order_release);
+        uint32_t expectedReadIndex = readIndex;
+        readIndex_.compare_exchange_strong(
+            expectedReadIndex,
+            readIndex + static_cast<uint32_t>(copied),
+            std::memory_order_release,
+            std::memory_order_relaxed
+        );
 
         for (uint64_t i = copied; i < count; ++i) {
             destination[i] = 0.0f;
         }
         return copied;
+    }
+
+    void discardQueued() noexcept {
+        const uint32_t currentWriteIndex = writeIndex_.load(std::memory_order_acquire);
+        readIndex_.store(currentWriteIndex, std::memory_order_release);
     }
 
     void reset() noexcept {
@@ -160,6 +171,12 @@ public:
         const float micGain = microphoneGainMilli_.load(std::memory_order_relaxed) * 0.001f;
         const float musicGain = musicGainMilli_.load(std::memory_order_relaxed) * 0.001f;
         const float targetPitchRatio = pitchRatioMicro_.load(std::memory_order_relaxed) * 0.000001f;
+        if (resetPitchRequested_.exchange(0, std::memory_order_acq_rel) != 0) {
+            pitchWriteIndex_ = 0;
+            pitchPhase_ = 0.0f;
+            smoothedPitchRatio_ = 1.0f;
+            pitchWarmupRemaining_ = 4096;
+        }
         const bool dspEnabled = dspEnabled_.load(std::memory_order_acquire) != 0;
         const float lowGain = dspLowGainMilli_.load(std::memory_order_relaxed) * 0.001f;
         const float midGain = dspMidGainMilli_.load(std::memory_order_relaxed) * 0.001f;
@@ -256,6 +273,11 @@ public:
         return playbackRing_.write(samples, sampleCount);
     }
 
+    void flushPlaybackQueue() noexcept {
+        playbackRing_.discardQueued();
+        resetPitchRequested_.store(1, std::memory_order_release);
+    }
+
     void setGains(float microphone, float music) noexcept {
         microphoneGainMilli_.store(
             static_cast<int32_t>(std::clamp(microphone, 0.0f, 2.0f) * 1000.0f),
@@ -307,6 +329,8 @@ private:
     uint32_t pitchWriteIndex_ = 0;
     float pitchPhase_ = 0.0f;
     float smoothedPitchRatio_ = 1.0f;
+    uint32_t pitchWarmupRemaining_ = 0;
+    std::atomic<int32_t> resetPitchRequested_{0};
 
     float readPitchTap(const std::array<float, 8192>& buffer, float delay) const noexcept {
         const float readPosition = static_cast<float>(pitchWriteIndex_) - delay;
@@ -325,6 +349,11 @@ private:
         constexpr float kMinimumDelay = 64.0f;
         pitchDelayLeft_[pitchWriteIndex_] = left;
         pitchDelayRight_[pitchWriteIndex_] = right;
+        if (pitchWarmupRemaining_ > 0) {
+            --pitchWarmupRemaining_;
+            pitchWriteIndex_ = (pitchWriteIndex_ + 1u) & 8191u;
+            return {left, right};
+        }
         smoothedPitchRatio_ += 0.0015f * (targetRatio - smoothedPitchRatio_);
         if (std::fabs(smoothedPitchRatio_ - 1.0f) < 0.0005f &&
             std::fabs(targetRatio - 1.0f) < 0.0005f) {
@@ -644,6 +673,15 @@ Java_com_huydayy_livestudio_audio_OboeMixerEngine_nativePushPlaybackPcm16(
 
     env->ReleasePrimitiveArrayCritical(pcm, samples, JNI_ABORT);
     return accepted;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_huydayy_livestudio_audio_OboeMixerEngine_nativeFlushPlaybackQueue(
+    JNIEnv* /*env*/, jobject /*thiz*/, jlong handle
+) {
+    if (StudioMixer* mixer = fromHandle(handle)) {
+        mixer->flushPlaybackQueue();
+    }
 }
 
 extern "C" JNIEXPORT void JNICALL
