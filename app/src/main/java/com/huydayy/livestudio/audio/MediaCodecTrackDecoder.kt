@@ -154,7 +154,8 @@ internal class MediaCodecTrackDecoder(
                 val floats = FloatArray(sampleCount)
                 buffer.order(ByteOrder.nativeOrder()).asFloatBuffer().get(floats)
                 ShortArray(sampleCount) { index ->
-                    (floats[index].coerceIn(-1.0f, 1.0f) * 32768.0f)
+                    ((if (floats[index].isFinite()) floats[index] else 0.0f)
+                        .coerceIn(-1.0f, 1.0f) * 32768.0f)
                         .roundToInt()
                         .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                         .toShort()
