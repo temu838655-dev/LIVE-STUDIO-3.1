@@ -46,10 +46,13 @@ Android mini vocal studio combining live voice processing, karaoke playback and 
 - Real-time output callback mixes microphone and backing track with independent atomic gain controls.
 - Playback-capture worker converts PCM16 into float and submits it to the native playback ring; the Oboe callback itself performs no JNI calls, allocations or mutex locking.
 - Dashboard controls for microphone and backing-track gain.
+- Native master-output recording tap uses a separate SPSC ring; a dedicated Kotlin worker drains it and writes stereo PCM16 WAV at 48 kHz.
+- WAV header sizes are finalized after recording stops; file I/O and float-to-PCM conversion stay off the Oboe callback.
+- Recordings are stored in the app-specific Music/LiveStudio directory (no broad storage permission required).
 
 **Capture restrictions:** Android playback capture only receives audio when the source app allows capture and its audio usage matches the capture policy. Some apps, protected content and device configurations may return silence or deny capture. This implementation does not extract YouTube streams or bypass DRM/capture policy.
 
-**Important:** The Oboe mixer is an initial routing/mixing foundation, not a finished production audio engine. The existing Vocal DSP controls currently apply to the separate Android AudioRecord/AudioTrack monitor prototype; they are not yet inserted into the Oboe callback path. Pitch detection/correction, reverb, delay, recording, WAV/AAC export and end-to-end latency measurement remain incomplete. It does not replace the microphone input of YouTube, TikTok or arbitrary third-party apps.
+**Important:** The Oboe mixer is an initial routing/mixing foundation, not a finished production audio engine. EQ, gate, compressor, de-esser, echo and reverb are applied to the microphone path in the Oboe callback. The first WAV master recorder is implemented, but still requires device-level listening, long-session and file-integrity tests. Independent pitch/time processing, AAC export, project persistence and end-to-end latency measurement remain incomplete. It does not replace the microphone input of YouTube, TikTok or arbitrary third-party apps.
 
 ## Technical baseline
 
@@ -73,8 +76,9 @@ The workflow is located at `.github/workflows/android-ci.yml`. It builds a debug
 3. Integrate the existing gate/EQ/compressor/de-esser into the Oboe processing path.
 4. Add reverb/delay buses and measure end-to-end latency on real devices.
 5. In-app karaoke playback, key transpose and harmony.
-6. WAV recording, non-destructive processing, project and preset persistence; AAC export after stable PCM recording.
-7. Mini controls, accessibility, device compatibility and release hardening.
+6. Validate WAV recording on physical devices; add recording library/share, overrun reporting and long-session recovery.
+7. Independent music pitch shifting, then AAC export and project/preset persistence.
+8. Mini controls, accessibility, device compatibility and release hardening.
 
 ## Audio compatibility notes
 
