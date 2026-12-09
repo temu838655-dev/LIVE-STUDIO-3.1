@@ -3,10 +3,12 @@ package com.huydayy.livestudio
 import android.Manifest
 import android.content.pm.PackageManager
 import android.content.Intent
+import android.net.Uri
 import android.media.MediaPlayer
 import android.media.projection.MediaProjectionManager
 import java.io.File
 import android.os.Bundle
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -86,6 +88,9 @@ class MainActivity : ComponentActivity() {
             var microphoneGain by remember { mutableStateOf(1.0f) }
             var musicGain by remember { mutableStateOf(1.0f) }
             var pitchSemitones by remember { mutableStateOf(0f) }
+            var selectedTrackUri by remember { mutableStateOf<Uri?>(null) }
+            var selectedTrackName by remember { mutableStateOf<String?>(null) }
+            var selectedTrackSize by remember { mutableStateOf<Long?>(null) }
             var recordings by remember { mutableStateOf(listStudioRecordings()) }
             var playingRecordingName by remember { mutableStateOf<String?>(null) }
             var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
@@ -104,6 +109,33 @@ class MainActivity : ComponentActivity() {
             ) { granted ->
                 microphonePermission = granted
                 devices = deviceMonitor.readDevices()
+            }
+
+            val localTrackPicker = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                if (uri != null) {
+                    try {
+                        contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    } catch (_: SecurityException) { }
+                    var displayName = "Bản nhạc đã chọn"
+                    var fileSize: Long? = null
+                    contentResolver.query(
+                        uri,
+                        arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                        null, null, null
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                            if (nameIndex >= 0) displayName = cursor.getString(nameIndex) ?: displayName
+                            if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) fileSize = cursor.getLong(sizeIndex)
+                        }
+                    }
+                    selectedTrackUri = uri
+                    selectedTrackName = displayName
+                    selectedTrackSize = fileSize
+                }
             }
 
             val playbackCaptureLauncher = rememberLauncherForActivityResult(
@@ -168,6 +200,9 @@ class MainActivity : ComponentActivity() {
                         recordingActive = PlaybackCaptureStatus.recordingActive,
                         recordings = recordings,
                         playingRecordingName = playingRecordingName,
+                        selectedTrackName = selectedTrackName,
+                        selectedTrackSize = selectedTrackSize,
+                        onChooseTrack = { localTrackPicker.launch(arrayOf("audio/*")) },
                         onRefreshRecordings = { recordings = listStudioRecordings() },
                         onPlayRecording = { file ->
                             var candidate: MediaPlayer? = null
@@ -331,6 +366,9 @@ private fun StudioDashboard(
     recordingActive: Boolean,
     recordings: List<File>,
     playingRecordingName: String?,
+    selectedTrackName: String?,
+    selectedTrackSize: Long?,
+    onChooseTrack: () -> Unit,
     onRefreshRecordings: () -> Unit,
     onPlayRecording: (File) -> Unit,
     onStopRecordingPlayback: () -> Unit,
@@ -421,6 +459,12 @@ private fun StudioDashboard(
                 )
             }
         }
+
+        LocalTrackPickerCard(
+            trackName = selectedTrackName,
+            trackSize = selectedTrackSize,
+            onChoose = onChooseTrack
+        )
 
         DspControlCard(
             settings = dspSettings,
@@ -868,6 +912,48 @@ private fun DeviceList(devices: List<StudioAudioDevice>, emptyText: String) {
                     }
                 }
             }
+        }
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun LocalTrackPickerCard(
+    trackName: String?,
+    trackSize: Long?,
+    onChoose: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = StudioSurface)
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            Text("KARAOKE • NHẠC TỪ ĐIỆN THOẠI", color = StudioMint, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text(trackName ?: "Chưa chọn bài hát", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            if (trackSize != null) {
+                Text(
+                    if (trackSize >= 1_048_576L) "Dung lượng: %.1f MB".format(trackSize / 1_048_576.0)
+                    else "Dung lượng: ${trackSize / 1024} KB",
+                    color = StudioMuted,
+                    fontSize = 10.sp
+                )
+            }
+            Button(
+                onClick = onChoose,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = StudioBlue)
+            ) {
+                Text(if (trackName == null) "CHỌN FILE NHẠC" else "ĐỔI BÀI HÁT", fontWeight = FontWeight.Bold)
+            }
+            Text(
+                "Chọn MP3, M4A, WAV hoặc định dạng âm thanh thiết bị hỗ trợ. Quyền truy cập file được giữ lại khi nhà cung cấp tài liệu cho phép. Đây là bước chọn nguồn; giải mã PCM trực tiếp vào Oboe và điều khiển phát sẽ được nối tiếp.",
+                color = StudioMuted,
+                fontSize = 10.sp
+            )
         }
     }
 }
