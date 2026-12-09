@@ -115,14 +115,33 @@ internal class Pcm16StereoResampler(
      */
     fun flush(): ShortArray {
         if (pendingFrames == 0) return ShortArray(0)
-        val lastOffset = (pendingFrames - 1) * 2
-        val output = shortArrayOf(
-            toPcm16(pending[lastOffset]),
-            toPcm16(pending[lastOffset + 1])
-        )
+        val step = inputSampleRate.toDouble() / outputSampleRate.toDouble()
+        val remaining = (pendingFrames.toDouble() - sourcePosition).coerceAtLeast(0.0)
+        val frameCapacity = kotlin.math.ceil(remaining / step).toInt().coerceAtLeast(1)
+        val output = ShortArray(frameCapacity * 2)
+        var outputFrames = 0
+
+        // At end-of-stream, extend the final source sample as a constant edge.
+        // This preserves the expected output duration for both up- and down-sampling.
+        while (sourcePosition < pendingFrames.toDouble() && outputFrames < frameCapacity) {
+            val firstFrame = sourcePosition.toInt().coerceIn(0, pendingFrames - 1)
+            val secondFrame = (firstFrame + 1).coerceAtMost(pendingFrames - 1)
+            val fraction = (sourcePosition - firstFrame).toFloat()
+            val firstOffset = firstFrame * 2
+            val secondOffset = secondFrame * 2
+            val left = pending[firstOffset] +
+                (pending[secondOffset] - pending[firstOffset]) * fraction
+            val right = pending[firstOffset + 1] +
+                (pending[secondOffset + 1] - pending[firstOffset + 1]) * fraction
+            output[outputFrames * 2] = toPcm16(left)
+            output[outputFrames * 2 + 1] = toPcm16(right)
+            outputFrames++
+            sourcePosition += step
+        }
+
         pendingFrames = 0
         sourcePosition = 0.0
-        return output
+        return if (outputFrames == output.size / 2) output else output.copyOf(outputFrames * 2)
     }
 
     /** Clears interpolation history; call at track start, seek, or decoder format change. */
