@@ -290,6 +290,36 @@ private fun DspControlCard(
             DspSlider("HIGH / AIR", settings.highGainDb) {
                 onSettingsChange(settings.copy(highGainDb = it))
             }
+            DspSlider(
+                label = "NOISE GATE / NGƯỠNG ỒN",
+                value = settings.gateThresholdDb,
+                valueRange = -90f..-10f
+            ) {
+                onSettingsChange(settings.copy(gateThresholdDb = it))
+            }
+            DspSlider(
+                label = "COMPRESSOR / THRESHOLD",
+                value = settings.compressorThresholdDb,
+                valueRange = -36f..-3f
+            ) {
+                onSettingsChange(settings.copy(compressorThresholdDb = it))
+            }
+            DspSlider(
+                label = "COMPRESSOR / RATIO",
+                value = settings.compressorRatio,
+                valueRange = 1f..12f,
+                valueSuffix = " : 1"
+            ) {
+                onSettingsChange(settings.copy(compressorRatio = it))
+            }
+            DspSlider(
+                label = "DE-ESSER / GIẢM ÂM SIBILANT",
+                value = settings.deEsserAmount * 100f,
+                valueRange = 0f..100f,
+                valueSuffix = "%"
+            ) {
+                onSettingsChange(settings.copy(deEsserAmount = it / 100f))
+            }
             Text(
                 if (settings.enabled) "DSP đang xử lý tín hiệu microphone." else "DSP đang bypass — âm thanh giữ nguyên.",
                 color = if (settings.enabled) StudioMint else StudioMuted,
@@ -303,6 +333,8 @@ private fun DspControlCard(
 private fun DspSlider(
     label: String,
     value: Float,
+    valueRange: ClosedFloatingPointRange<Float> = -12f..12f,
+    valueSuffix: String = " dB",
     onValueChange: (Float) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -311,12 +343,12 @@ private fun DspSlider(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-            Text("${value.toInt()} dB", color = StudioMint, fontSize = 11.sp)
+            Text("${value.toInt()}${valueSuffix}", color = StudioMint, fontSize = 11.sp)
         }
         Slider(
             value = value,
             onValueChange = onValueChange,
-            valueRange = -12f..12f
+            valueRange = valueRange
         )
     }
 }
