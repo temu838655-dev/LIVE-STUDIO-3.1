@@ -97,7 +97,8 @@ class MainActivity : ComponentActivity() {
                         result.resultCode,
                         projectionData,
                         microphoneGain = microphoneGain,
-                        musicGain = musicGain
+                        musicGain = musicGain,
+                        dspSettings = dspSettings
                     )
                 } else {
                     PlaybackCaptureStatus.update(
@@ -178,6 +179,9 @@ class MainActivity : ComponentActivity() {
                         onDspSettingsChange = { settings ->
                             dspSettings = settings
                             monitorEngine.updateDspSettings(settings)
+                            if (PlaybackCaptureStatus.active) {
+                                PlaybackCaptureService.setDspSettings(this@MainActivity, settings)
+                            }
                         },
                         onCheckMicrophone = {
                             if (!microphonePermission) {
