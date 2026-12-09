@@ -37,8 +37,19 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Build debug APK
-        run: gradle assembleDebug
+      - name: Build debug APK (retry transient repository throttling)
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            if gradle assembleDebug; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Build failed; waiting before retry $((attempt + 1))/3..."
+              sleep $((attempt * 20))
+            fi
+          done
+          exit 1
 
       - name: Run unit tests
         run: gradle testDebugUnitTest
