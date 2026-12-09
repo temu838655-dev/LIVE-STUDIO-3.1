@@ -354,8 +354,14 @@ class PlaybackCaptureService : Service() {
                     }
                     recordingRequested = false
                     recordingWorker = null
+                    val droppedSamples = currentMixer.getRecordingDroppedSamples()
+                    val overrunNote = if (droppedSamples > 0) {
+                        " • cảnh báo: mất $droppedSamples sample do buffer đầy"
+                    } else {
+                        ""
+                    }
                     val result = failure?.let { "Lỗi ghi WAV: $it" }
-                        ?: "Đã lưu WAV • ${totalSamples / 2} frames • ${file.absolutePath}"
+                        ?: "Đã lưu WAV • ${totalSamples / 2} frames$overrunNote • ${file.absolutePath}"
                     PlaybackCaptureStatus.updateRecording(false, result)
                 }
             }, "LiveStudio-WavWriter").apply { start() }
