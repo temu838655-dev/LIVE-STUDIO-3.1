@@ -200,7 +200,23 @@ public:
             }
             processed += frames;
         }
+        if (recordingEnabled_.load(std::memory_order_relaxed)) {
+            recordingRing_.write(output, totalFrames * kOutputChannels);
+        }
         return oboe::DataCallbackResult::Continue;
+    }
+
+    void setRecordingEnabled(bool enabled) noexcept {
+        if (!enabled) {
+            recordingEnabled_.store(false, std::memory_order_release);
+            return;
+        }
+        recordingRing_.reset();
+        recordingEnabled_.store(true, std::memory_order_release);
+    }
+
+    uint64_t readRecordedMaster(float* destination, uint64_t sampleCount) noexcept {
+        return recordingRing_.read(destination, sampleCount);
     }
 
     void pushMicrophone(const float* samples, uint64_t frames) noexcept {
@@ -357,6 +373,10 @@ private:
     MicrophoneInputCallback inputCallback_;
     FloatRingBuffer<kRingCapacity> microphoneRing_;
     FloatRingBuffer<kRingCapacity> playbackRing_;
+    // Callback is the sole producer; the dedicated Kotlin writer thread is the consumer.
+    // About 2.7 seconds of stereo float audio absorb short storage scheduling stalls.
+    FloatRingBuffer<1u << 18> recordingRing_;
+    std::atomic<int32_t> recordingEnabled_{0};
     std::array<float, 4096> microphoneScratch_{};
     std::array<float, 8192> playbackScratch_{};
     // Integer atomics are guaranteed lock-free on the supported 32-bit and
@@ -459,6 +479,33 @@ Java_com_huydayy_livestudio_audio_OboeMixerEngine_nativeSetDspSettings(
                                gateDb, compressorDb, ratio, deEsser,
                                echoMix, reverbMix, echoDelayMs);
     }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_huydayy_livestudio_audio_OboeMixerEngine_nativeSetRecordingEnabled(
+    JNIEnv* /*env*/, jobject /*thiz*/, jlong handle, jboolean enabled
+) {
+    if (StudioMixer* mixer = fromHandle(handle)) {
+        mixer->setRecordingEnabled(enabled == JNI_TRUE);
+    }
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_huydayy_livestudio_audio_OboeMixerEngine_nativeReadRecordedMaster(
+    JNIEnv* env, jobject /*thiz*/, jlong handle, jfloatArray destination, jint maxSamples
+) {
+    StudioMixer* mixer = fromHandle(handle);
+    if (mixer == nullptr || destination == nullptr || maxSamples <= 0) return 0;
+    const jsize length = env->GetArrayLength(destination);
+    const jsize count = std::min(static_cast<jsize>(maxSamples), length);
+    std::array<float, 4096> samples{};
+    const uint64_t copied = mixer->readRecordedMaster(
+        samples.data(), static_cast<uint64_t>(std::min<jsize>(count, samples.size()))
+    );
+    if (copied > 0) {
+        env->SetFloatArrayRegion(destination, 0, static_cast<jsize>(copied), samples.data());
+    }
+    return static_cast<jint>(copied);
 }
 
 extern "C" JNIEXPORT jint JNICALL
