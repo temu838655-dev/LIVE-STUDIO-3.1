@@ -30,7 +30,7 @@ class OboeMixerEngine : AutoCloseable {
 
     @Synchronized
     fun setPitchSemitones(semitones: Float) {
-        if (handle != 0L) nativeSetPitchSemitones(semitones.coerceIn(-12f, 12f))
+        if (handle != 0L) nativeSetPitchSemitones(handle, semitones.coerceIn(-12f, 12f))
     }
 
     @Synchronized
