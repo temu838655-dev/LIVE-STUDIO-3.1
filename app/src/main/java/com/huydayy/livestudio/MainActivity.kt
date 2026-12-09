@@ -197,6 +197,7 @@ class MainActivity : ComponentActivity() {
                         dspSettings = dspSettings,
                         playbackCaptureStatus = PlaybackCaptureStatus.message,
                         playbackCaptureActive = PlaybackCaptureStatus.active,
+                        localTrackActive = PlaybackCaptureStatus.localTrackActive,
                         recordingStatus = PlaybackCaptureStatus.recordingMessage,
                         recordingActive = PlaybackCaptureStatus.recordingActive,
                         recordings = recordings,
@@ -204,6 +205,37 @@ class MainActivity : ComponentActivity() {
                         selectedTrackName = selectedTrackName,
                         selectedTrackSize = selectedTrackSize,
                         onChooseTrack = { localTrackPicker.launch(arrayOf("audio/*")) },
+                        onPlayLocalTrack = {
+                            if (PlaybackCaptureStatus.localTrackActive) {
+                                PlaybackCaptureService.stop(this@MainActivity)
+                            } else if (PlaybackCaptureStatus.active) {
+                                PlaybackCaptureStatus.update(
+                                    true,
+                                    "Hãy dừng System Audio trước khi phát file nhạc"
+                                )
+                            } else if (selectedTrackUri == null) {
+                                localTrackPicker.launch(arrayOf("audio/*"))
+                            } else if (!microphonePermission) {
+                                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            } else {
+                                if (monitorActive) {
+                                    monitorEngine.stop()
+                                    monitorActive = false
+                                    monitorStatus = "Đã dừng nghe thử — Oboe đang phát nhạc"
+                                }
+                                mediaPlayer?.release()
+                                mediaPlayer = null
+                                playingRecordingName = null
+                                PlaybackCaptureService.playLocalTrack(
+                                    this@MainActivity,
+                                    selectedTrackUri!!,
+                                    microphoneGain = microphoneGain,
+                                    musicGain = musicGain,
+                                    pitchSemitones = pitchSemitones,
+                                    dspSettings = dspSettings
+                                )
+                            }
+                        },
                         onRefreshRecordings = { recordings = listStudioRecordings() },
                         onPlayRecording = { file ->
                             var candidate: MediaPlayer? = null
@@ -363,6 +395,7 @@ private fun StudioDashboard(
     dspSettings: AudioDspSettings,
     playbackCaptureStatus: String,
     playbackCaptureActive: Boolean,
+    localTrackActive: Boolean,
     recordingStatus: String,
     recordingActive: Boolean,
     recordings: List<File>,
@@ -370,6 +403,7 @@ private fun StudioDashboard(
     selectedTrackName: String?,
     selectedTrackSize: Long?,
     onChooseTrack: () -> Unit,
+    onPlayLocalTrack: () -> Unit,
     onRefreshRecordings: () -> Unit,
     onPlayRecording: (File) -> Unit,
     onStopRecordingPlayback: () -> Unit,
@@ -464,7 +498,10 @@ private fun StudioDashboard(
         LocalTrackPickerCard(
             trackName = selectedTrackName,
             trackSize = selectedTrackSize,
-            onChoose = onChooseTrack
+            isPlaying = localTrackActive,
+            canPlay = selectedTrackName != null && (!playbackCaptureActive || localTrackActive),
+            onChoose = onChooseTrack,
+            onPlay = onPlayLocalTrack
         )
 
         DspControlCard(
@@ -501,8 +538,9 @@ private fun StudioDashboard(
                     )
                 ) {
                     Text(
-                        if (playbackCaptureActive) "DỪNG SYSTEM CAPTURE"
-                        else "THỬ THU ÂM THANH HỆ THỐNG",
+                        if (playbackCaptureActive) {
+                            if (localTrackActive) "DỪNG NHẠC / AUDIO ENGINE" else "DỪNG SYSTEM CAPTURE"
+                        } else "THỬ THU ÂM THANH HỆ THỐNG",
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -921,7 +959,10 @@ private fun DeviceList(devices: List<StudioAudioDevice>, emptyText: String) {
 private fun LocalTrackPickerCard(
     trackName: String?,
     trackSize: Long?,
-    onChoose: () -> Unit
+    isPlaying: Boolean,
+    canPlay: Boolean,
+    onChoose: () -> Unit,
+    onPlay: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -950,8 +991,24 @@ private fun LocalTrackPickerCard(
             ) {
                 Text(if (trackName == null) "CHỌN FILE NHẠC" else "ĐỔI BÀI HÁT", fontWeight = FontWeight.Bold)
             }
+            Button(
+                onClick = onPlay,
+                enabled = canPlay || isPlaying,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (isPlaying) Color(0xFFB94B58) else StudioMint,
+                    contentColor = Color(0xFF06121A),
+                    disabledContainerColor = StudioSurface
+                )
+            ) {
+                Text(
+                    if (isPlaying) "DỪNG PHÁT NHẠC" else "PHÁT NHẠC + MICROPHONE",
+                    fontWeight = FontWeight.Bold
+                )
+            }
             Text(
-                "Chọn MP3, M4A, WAV hoặc định dạng âm thanh thiết bị hỗ trợ. Quyền truy cập file được giữ lại khi nhà cung cấp tài liệu cho phép. Đây là bước chọn nguồn; giải mã PCM trực tiếp vào Oboe và điều khiển phát sẽ được nối tiếp.",
+                "File được giải mã bằng MediaCodec, chuyển thành PCM stereo 48 kHz rồi đưa vào Oboe. Pitch chỉ tác động nhạc nền; microphone đi vào mixer riêng. Dùng tai nghe để hạn chế hú/rít.",
                 color = StudioMuted,
                 fontSize = 10.sp
             )
