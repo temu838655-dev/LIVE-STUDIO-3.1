@@ -1,0 +1,61 @@
+package com.huydayy.livestudio.audio
+
+/**
+ * JNI facade for the low-latency Oboe mixer.
+ *
+ * The native callback performs no allocations, locks, logging, or JNI calls.
+ * Playback PCM is submitted from the capture worker, not from the audio callback.
+ */
+class OboeMixerEngine : AutoCloseable {
+    private var handle: Long = nativeCreate()
+
+    val isCreated: Boolean
+        get() = handle != 0L
+
+    @Synchronized
+    fun start(): Int {
+        check(handle != 0L) { "Oboe mixer đã được giải phóng" }
+        return nativeStart(handle)
+    }
+
+    @Synchronized
+    fun stop() {
+        if (handle != 0L) nativeStop(handle)
+    }
+
+    @Synchronized
+    fun setGains(microphone: Float, music: Float) {
+        if (handle != 0L) nativeSetGains(handle, microphone, music)
+    }
+
+    @Synchronized
+    fun pushPlaybackPcm16(interleavedStereo: ShortArray, sampleCount: Int = interleavedStereo.size): Int {
+        if (handle == 0L || sampleCount <= 0) return 0
+        return nativePushPlaybackPcm16(handle, interleavedStereo, sampleCount)
+    }
+
+    @Synchronized
+    override fun close() {
+        if (handle != 0L) {
+            nativeDestroy(handle)
+            handle = 0L
+        }
+    }
+
+    private external fun nativeCreate(): Long
+    private external fun nativeStart(handle: Long): Int
+    private external fun nativeStop(handle: Long)
+    private external fun nativeSetGains(handle: Long, microphone: Float, music: Float)
+    private external fun nativePushPlaybackPcm16(
+        handle: Long,
+        pcm: ShortArray,
+        sampleCount: Int
+    ): Int
+    private external fun nativeDestroy(handle: Long)
+
+    companion object {
+        init {
+            System.loadLibrary("live_studio_audio")
+        }
+    }
+}
