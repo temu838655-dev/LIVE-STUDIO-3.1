@@ -91,9 +91,9 @@ class MainActivity : ComponentActivity() {
             var microphoneGain by remember { mutableStateOf(1.0f) }
             var musicGain by remember { mutableStateOf(1.0f) }
             var pitchSemitones by remember { mutableStateOf(0f) }
-            var selectedTrackUri by rememberSaveable { mutableStateOf<Uri?>(null) }
-            var selectedTrackName by rememberSaveable { mutableStateOf<String?>(null) }
-            var selectedTrackSize by rememberSaveable { mutableStateOf<Long?>(null) }
+            var selectedTrackUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+            var selectedTrackNames by remember { mutableStateOf<List<String>>(emptyList()) }
+            var selectedTrackSizes by remember { mutableStateOf<List<Long?>>(emptyList()) }
             var recordings by remember { mutableStateOf(listStudioRecordings()) }
             var playingRecordingName by remember { mutableStateOf<String?>(null) }
             var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
@@ -115,29 +115,37 @@ class MainActivity : ComponentActivity() {
             }
 
             val localTrackPicker = rememberLauncherForActivityResult(
-                ActivityResultContracts.OpenDocument()
-            ) { uri ->
-                if (uri != null) {
-                    try {
-                        contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    } catch (_: SecurityException) { }
-                    var displayName = "Bản nhạc đã chọn"
-                    var fileSize: Long? = null
-                    contentResolver.query(
-                        uri,
-                        arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
-                        null, null, null
-                    )?.use { cursor ->
-                        if (cursor.moveToFirst()) {
-                            val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                            val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-                            if (nameIndex >= 0) displayName = cursor.getString(nameIndex) ?: displayName
-                            if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) fileSize = cursor.getLong(sizeIndex)
+                ActivityResultContracts.OpenMultipleDocuments()
+            ) { uris ->
+                if (uris.isNotEmpty()) {
+                    val names = mutableListOf<String>()
+                    val sizes = mutableListOf<Long?>()
+                    uris.forEach { uri ->
+                        try {
+                            contentResolver.takePersistableUriPermission(
+                                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            )
+                        } catch (_: SecurityException) { }
+                        var displayName = uri.lastPathSegment ?: "Bản nhạc"
+                        var fileSize: Long? = null
+                        contentResolver.query(
+                            uri,
+                            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                            null, null, null
+                        )?.use { cursor ->
+                            if (cursor.moveToFirst()) {
+                                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                                val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                                if (nameIndex >= 0) displayName = cursor.getString(nameIndex) ?: displayName
+                                if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) fileSize = cursor.getLong(sizeIndex)
+                            }
                         }
+                        names += displayName
+                        sizes += fileSize
                     }
-                    selectedTrackUri = uri
-                    selectedTrackName = displayName
-                    selectedTrackSize = fileSize
+                    selectedTrackUris = uris
+                    selectedTrackNames = names
+                    selectedTrackSizes = sizes
                 }
             }
 
@@ -208,8 +216,10 @@ class MainActivity : ComponentActivity() {
                         recordingActive = PlaybackCaptureStatus.recordingActive,
                         recordings = recordings,
                         playingRecordingName = playingRecordingName,
-                        selectedTrackName = selectedTrackName,
-                        selectedTrackSize = selectedTrackSize,
+                        selectedTrackName = selectedTrackNames.firstOrNull(),
+                        selectedTrackSize = selectedTrackSizes.firstOrNull(),
+                        queuedTrackNames = selectedTrackNames.drop(1),
+                        onNextLocalTrack = { PlaybackCaptureService.nextLocalTrack(this@MainActivity) },
                         onChooseTrack = { localTrackPicker.launch(arrayOf("audio/*")) },
                         onPauseResumeLocalTrack = {
                             if (PlaybackCaptureStatus.localTrackPaused) {
@@ -226,7 +236,7 @@ class MainActivity : ComponentActivity() {
                                     true,
                                     "Hãy dừng System Audio trước khi phát file nhạc"
                                 )
-                            } else if (selectedTrackUri == null) {
+                            } else if (selectedTrackUris.isEmpty()) {
                                 localTrackPicker.launch(arrayOf("audio/*"))
                             } else if (!microphonePermission) {
                                 permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -241,11 +251,12 @@ class MainActivity : ComponentActivity() {
                                 playingRecordingName = null
                                 PlaybackCaptureService.playLocalTrack(
                                     this@MainActivity,
-                                    selectedTrackUri!!,
+                                    selectedTrackUris.first(),
                                     microphoneGain = microphoneGain,
                                     musicGain = musicGain,
                                     pitchSemitones = pitchSemitones,
-                                    dspSettings = dspSettings
+                                    dspSettings = dspSettings,
+                                    queueUris = selectedTrackUris.drop(1)
                                 )
                             }
                         },
@@ -419,6 +430,8 @@ private fun StudioDashboard(
     playingRecordingName: String?,
     selectedTrackName: String?,
     selectedTrackSize: Long?,
+    queuedTrackNames: List<String>,
+    onNextLocalTrack: () -> Unit,
     onChooseTrack: () -> Unit,
     onPlayLocalTrack: () -> Unit,
     onPauseResumeLocalTrack: () -> Unit,
@@ -516,6 +529,8 @@ private fun StudioDashboard(
         LocalTrackPickerCard(
             trackName = selectedTrackName,
             trackSize = selectedTrackSize,
+            queuedTrackNames = queuedTrackNames,
+            onNext = onNextLocalTrack,
             isPlaying = localTrackActive,
             isPaused = localTrackPaused,
             positionMs = localTrackPositionMs,
@@ -989,6 +1004,8 @@ private fun formatTrackTime(timeMs: Long): String {
 private fun LocalTrackPickerCard(
     trackName: String?,
     trackSize: Long?,
+    queuedTrackNames: List<String>,
+    onNext: () -> Unit,
     isPlaying: Boolean,
     isPaused: Boolean,
     positionMs: Long,
@@ -1015,6 +1032,15 @@ private fun LocalTrackPickerCard(
         ) {
             Text("KARAOKE • NHẠC TỪ ĐIỆN THOẠI", color = StudioMint, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Text(trackName ?: "Chưa chọn bài hát", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            if (queuedTrackNames.isNotEmpty()) {
+                Text("PLAYLIST • ${queuedTrackNames.size + 1} BÀI", color = StudioMint, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                queuedTrackNames.take(4).forEachIndexed { index, name ->
+                    Text("${index + 2}. $name", color = StudioMuted, fontSize = 11.sp, maxLines = 1)
+                }
+                if (queuedTrackNames.size > 4) {
+                    Text("+ ${queuedTrackNames.size - 4} bài trong hàng đợi", color = StudioMuted, fontSize = 10.sp)
+                }
+            }
             if (trackSize != null) {
                 Text(
                     if (trackSize >= 1_048_576L) "Dung lượng: %.1f MB".format(trackSize / 1_048_576.0)
@@ -1053,7 +1079,7 @@ private fun LocalTrackPickerCard(
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = StudioBlue)
             ) {
-                Text(if (trackName == null) "CHỌN FILE NHẠC" else "ĐỔI BÀI HÁT", fontWeight = FontWeight.Bold)
+                Text(if (trackName == null) "CHỌN PLAYLIST" else "CHỌN / THAY PLAYLIST", fontWeight = FontWeight.Bold)
             }
             Button(
                 onClick = onPlay,
@@ -1072,6 +1098,14 @@ private fun LocalTrackPickerCard(
                 )
             }
             OutlinedButton(
+                onClick = onNext,
+                enabled = isPlaying && queuedTrackNames.isNotEmpty(),
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Text("BÀI TIẾP THEO", fontWeight = FontWeight.Bold)
+            }
+            OutlinedButton(
                 onClick = onPauseResume,
                 enabled = isPlaying,
                 modifier = Modifier.fillMaxWidth(),
@@ -1083,7 +1117,7 @@ private fun LocalTrackPickerCard(
                 )
             }
             Text(
-                "File được giải mã bằng MediaCodec, chuyển thành PCM stereo 48 kHz rồi đưa vào Oboe. Khi tạm dừng, nhạc được mute và decoder chờ; microphone vẫn hoạt động. Dùng tai nghe để hạn chế hú/rít.",
+                "Chọn nhiều file để tạo playlist. Bài tiếp theo tự phát khi hết bài; có thể bỏ qua thủ công. Mỗi bài vẫn đi qua MediaCodec, resampler và cùng Oboe mixer nên microphone không phải khởi động lại. Dùng tai nghe để hạn chế hú/rít.",
                 color = StudioMuted,
                 fontSize = 10.sp
             )
