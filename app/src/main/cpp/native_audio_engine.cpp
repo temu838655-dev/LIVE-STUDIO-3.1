@@ -149,22 +149,29 @@ public:
             return oboe::DataCallbackResult::Stop;
         }
 
-        const uint64_t frames = static_cast<uint64_t>(numFrames);
-        microphoneRing_.read(microphoneScratch_.data(), frames);
-        playbackRing_.read(playbackScratch_.data(), frames * kOutputChannels);
-
+        constexpr uint64_t kMaxCallbackFrames = 4096;
         const float micGain = microphoneGain_.load(std::memory_order_relaxed);
         const float musicGain = musicGain_.load(std::memory_order_relaxed);
+        uint64_t processed = 0;
+        const uint64_t totalFrames = static_cast<uint64_t>(numFrames);
 
-        for (uint64_t frame = 0; frame < frames; ++frame) {
-            const float mic = microphoneScratch_[frame] * micGain;
-            const uint64_t stereoIndex = frame * kOutputChannels;
-            output[stereoIndex] = std::clamp(
-                mic + playbackScratch_[stereoIndex] * musicGain, -1.0f, 1.0f
-            );
-            output[stereoIndex + 1] = std::clamp(
-                mic + playbackScratch_[stereoIndex + 1] * musicGain, -1.0f, 1.0f
-            );
+        while (processed < totalFrames) {
+            const uint64_t frames = std::min(kMaxCallbackFrames, totalFrames - processed);
+            microphoneRing_.read(microphoneScratch_.data(), frames);
+            playbackRing_.read(playbackScratch_.data(), frames * kOutputChannels);
+
+            for (uint64_t frame = 0; frame < frames; ++frame) {
+                const float mic = microphoneScratch_[frame] * micGain;
+                const uint64_t stereoIndex = frame * kOutputChannels;
+                const uint64_t outputIndex = (processed + frame) * kOutputChannels;
+                output[outputIndex] = std::clamp(
+                    mic + playbackScratch_[stereoIndex] * musicGain, -1.0f, 1.0f
+                );
+                output[outputIndex + 1] = std::clamp(
+                    mic + playbackScratch_[stereoIndex + 1] * musicGain, -1.0f, 1.0f
+                );
+            }
+            processed += frames;
         }
         return oboe::DataCallbackResult::Continue;
     }
@@ -243,7 +250,7 @@ Java_com_huydayy_livestudio_audio_OboeMixerEngine_nativeStart(
     JNIEnv* /*env*/, jobject /*thiz*/, jlong handle
 ) {
     StudioMixer* mixer = fromHandle(handle);
-    return mixer == nullptr ? static_cast<jint>(oboe::Result::ErrorNull)
+    return mixer == nullptr ? static_cast<jint>(-1)
                             : static_cast<jint>(mixer->start());
 }
 
@@ -289,9 +296,8 @@ Java_com_huydayy_livestudio_audio_OboeMixerEngine_nativePushPlaybackPcm16(
             converted[static_cast<size_t>(i)] =
                 static_cast<float>(samples[offset + i]) * kPcmScale;
         }
-        accepted += static_cast<jint>(
-            mixer->playbackRing_.write(converted.data(), static_cast<uint64_t>(chunk))
-        );
+        mixer->pushPlayback(converted.data(), static_cast<uint64_t>(chunk));
+        accepted += chunk;
         offset += chunk;
     }
 
