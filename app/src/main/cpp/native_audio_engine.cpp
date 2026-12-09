@@ -191,12 +191,12 @@ public:
                 const float mic = micSample * micGain;
                 const uint64_t stereoIndex = frame * kOutputChannels;
                 const uint64_t outputIndex = (processed + frame) * kOutputChannels;
-                output[outputIndex] = std::clamp(
-                    mic + playbackScratch_[stereoIndex] * musicGain, -1.0f, 1.0f
-                );
-                output[outputIndex + 1] = std::clamp(
-                    mic + playbackScratch_[stereoIndex + 1] * musicGain, -1.0f, 1.0f
-                );
+                const float leftMix = mic + playbackScratch_[stereoIndex] * musicGain;
+                const float rightMix = mic + playbackScratch_[stereoIndex + 1] * musicGain;
+                // Smooth master ceiling avoids the harsh hard-clipping caused by
+                // summing a loud backing track and a hot microphone.
+                output[outputIndex] = leftMix / (1.0f + std::fabs(leftMix) * 0.18f);
+                output[outputIndex + 1] = rightMix / (1.0f + std::fabs(rightMix) * 0.18f);
             }
             processed += frames;
         }
@@ -249,12 +249,6 @@ public:
 
 private:
     void resetDspState() noexcept {
-        lowState_ = 0.0f;
-        lowMidState_ = 0.0f;
-        detector_ = 0.0f;
-        sibilanceDetector_ = 0.0f;
-        gateGain_ = 1.0f;
-        compressorGain_ = 1.0f;
         resetDspEnvelopeState();
         echoDelay_.fill(0.0f);
         reverbDelayA_.fill(0.0f);
