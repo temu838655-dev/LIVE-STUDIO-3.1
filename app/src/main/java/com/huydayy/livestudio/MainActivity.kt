@@ -481,7 +481,7 @@ private fun DspControlCard(
             ) {
                 onSettingsChange(settings.copy(deEsserAmount = it / 100f))
             }
-            Divider(color = StudioMuted.copy(alpha = 0.25f))
+            Spacer(modifier = Modifier.fillMaxWidth().height(1.dp).background(StudioMuted.copy(alpha = 0.25f)))
             Text("SPATIAL FX / HIỆU ỨNG KHÔNG GIAN", color = StudioMint, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             DspSlider(
                 label = "ECHO / ĐỘ LẶP GIỌNG",
@@ -508,7 +508,7 @@ private fun DspControlCard(
                 onSettingsChange(settings.copy(echoDelayMs = it))
             }
             Text(
-                if (settings.enabled) "EQ, Gate, Compressor, De-esser, Echo và Reverb được xử lý trong Oboe khi System Audio đang hoạt động; Echo/Reverb chỉ tác động lên microphone." else "DSP đang bypass — âm thanh giữ nguyên.",
+                if (settings.enabled) "Trong System Audio: EQ, Gate, Compressor, De-esser, Echo và Reverb chạy trên microphone. Chế độ nghe thử riêng chỉ dùng chuỗi DSP cơ bản." else "DSP đang bypass — âm thanh giữ nguyên.",
                 color = if (settings.enabled) StudioMint else StudioMuted,
                 fontSize = 11.sp
             )
