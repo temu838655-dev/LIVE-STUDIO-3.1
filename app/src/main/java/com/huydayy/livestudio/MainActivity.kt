@@ -173,16 +173,29 @@ class MainActivity : ComponentActivity() {
                                 mediaPlayer?.release()
                                 mediaPlayer = null
                                 candidate = MediaPlayer()
-                                candidate.setDataSource(file.absolutePath)
+                                candidate.setOnPreparedListener { preparedPlayer ->
+                                    preparedPlayer.start()
+                                    playingRecordingName = file.name
+                                }
                                 candidate.setOnCompletionListener { completedPlayer ->
                                     completedPlayer.release()
                                     playingRecordingName = null
                                     mediaPlayer = null
                                 }
-                                candidate.prepare()
-                                candidate.start()
+                                candidate.setOnErrorListener { failedPlayer, what, extra ->
+                                    failedPlayer.release()
+                                    if (mediaPlayer === failedPlayer) mediaPlayer = null
+                                    playingRecordingName = null
+                                    PlaybackCaptureStatus.updateRecording(
+                                        false,
+                                        "Lỗi phát WAV (\u0024what/\u0024extra)"
+                                    )
+                                    true
+                                }
+                                candidate.setDataSource(file.absolutePath)
                                 mediaPlayer = candidate
                                 playingRecordingName = file.name
+                                candidate.prepareAsync()
                             } catch (error: Exception) {
                                 candidate?.release()
                                 mediaPlayer = null
