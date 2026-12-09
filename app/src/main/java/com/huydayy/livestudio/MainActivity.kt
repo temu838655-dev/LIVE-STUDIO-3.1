@@ -524,8 +524,12 @@ private fun StudioDashboard(
                     valueSuffix = " st"
                 ) { onPitchChange(it) }
                 Text(
-                    "0 st = gốc • ±12 semitone = ±1 quãng tám. Xử lý chỉ áp dụng cho nhạc nền, không đổi tốc độ phát.",
-                    color = StudioMuted,
+                    if (kotlin.math.abs(pitchSemitones) < 0.01f) {
+                        "0 st = gốc • ±12 semitone = ±1 quãng tám. Pitch chỉ tác động nhạc nền."
+                    } else {
+                        "Đang đổi tông nhạc nền, không đổi tempo. Thuật toán hiện tại có thể thêm khoảng 43–85 ms trễ xử lý; nên dùng tai nghe có dây."
+                    },
+                    color = if (kotlin.math.abs(pitchSemitones) < 0.01f) StudioMuted else Color(0xFFFFC56E),
                     fontSize = 10.sp
                 )
             }
