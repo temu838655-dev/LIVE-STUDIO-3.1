@@ -1216,6 +1216,7 @@ private fun LocalTrackPickerCard(
             }
             Button(
                 onClick = onChoose,
+                enabled = canEditPlaylist,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = StudioBlue)
