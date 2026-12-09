@@ -44,7 +44,11 @@ Android mini vocal studio combining live voice processing, karaoke playback and 
 - Native C++17 engine with 48 kHz float input/output streams.
 - Separate SPSC lock-free ring buffers for microphone frames and interleaved stereo backing-track samples.
 - Real-time output callback mixes microphone and backing track with independent atomic gain controls.
-- Playback-capture worker converts PCM16 into float and submits it to the native playback ring; the Oboe callback itself performs no JNI calls, allocations or mutex locking.
+- System-playback capture worker converts PCM16 into float and submits it to the native playback ring; the Oboe callback itself performs no JNI calls, allocations or mutex locking.
+- Local audio files can be selected through Android's Storage Access Framework and decoded with MediaExtractor/MediaCodec on a dedicated worker thread.
+- Decoder PCM16/PCM_FLOAT output is normalized to PCM16, converted to interleaved stereo 48 kHz by a stateful streaming resampler, then back-pressured into the bounded Oboe playback ring. The resampler flushes its final interpolation tail at end-of-stream.
+- Local backing tracks and the Oboe microphone input share the same native mixer; microphone and music gain remain independent, and the granular pitch shifter affects the backing track only.
+- Local playback runs in a foreground service with media-playback and microphone service types; it requires RECORD_AUDIO permission. Supported decoder layouts are mono/stereo; unsupported formats fail explicitly rather than being silently remapped.
 - Dashboard controls for microphone and backing-track gain.
 - Native master-output recording tap uses a separate SPSC ring; a dedicated Kotlin worker drains it and writes stereo PCM16 WAV at 48 kHz.
 - WAV header sizes are finalized after recording stops; file I/O and float-to-PCM conversion stay off the Oboe callback.
@@ -54,7 +58,7 @@ Android mini vocal studio combining live voice processing, karaoke playback and 
 
 **Capture restrictions:** Android playback capture only receives audio when the source app allows capture and its audio usage matches the capture policy. Some apps, protected content and device configurations may return silence or deny capture. This implementation does not extract YouTube streams or bypass DRM/capture policy.
 
-**Important:** The Oboe mixer is an initial routing/mixing foundation, not a finished production audio engine. EQ, gate, compressor, de-esser, echo and reverb are applied to the microphone path in the Oboe callback. WAV master recording, recent-file listing, local playback and share-sheet export are implemented, but still require device-level listening, long-session and file-integrity tests. Independent backing-track pitch shifting is now wired into the Oboe playback path as an early granular prototype; it is not yet a studio-grade phase-vocoder. AAC export, project persistence and end-to-end latency measurement remain incomplete. It does not replace the microphone input of YouTube, TikTok or arbitrary third-party apps.
+**Important:** The Oboe mixer is an initial routing/mixing foundation, not a finished production audio engine. EQ, gate, compressor, de-esser, echo and reverb are applied to the microphone path in the Oboe callback. WAV master recording, recent-file listing, WAV preview/share, and basic local backing-track play/stop through the Oboe mixer are implemented, but still require device-level listening, long-session and file-integrity tests. Local playback currently has no seek bar, pause/resume, queue or gapless transitions. Independent backing-track pitch shifting is now wired into the Oboe playback path as an early granular prototype; it is not yet a studio-grade phase-vocoder. AAC export, project persistence and end-to-end latency measurement remain incomplete. It does not replace the microphone input of YouTube, TikTok or arbitrary third-party apps.
 
 ## Technical baseline
 
@@ -77,10 +81,10 @@ The workflow is located at `.github/workflows/android-ci.yml`. It builds a debug
 2. Harden Oboe stream lifecycle, device changes and buffer underrun/overrun telemetry.
 3. Integrate the existing gate/EQ/compressor/de-esser into the Oboe processing path.
 4. Add reverb/delay buses and measure end-to-end latency on real devices.
-5. In-app karaoke playback, key transpose and harmony.
-6. Validate WAV recording on physical devices; add recording library/share, overrun reporting and long-session recovery.
-7. Refine and validate independent music pitch shifting, then AAC export and project/preset persistence.
-8. Mini controls, accessibility, device compatibility and release hardening.
+5. Extend local karaoke transport with pause/resume, seek, duration/progress, queue management and gapless transitions.
+6. Validate WAV recording and local-track mixing on physical devices; harden recording library/share, overrun reporting and long-session recovery.
+7. Refine independent music pitch shifting with higher-quality time-stretching, then add AAC export and project/preset persistence.
+8. Add harmony, mini controls, accessibility, device compatibility and release hardening.
 
 ## Audio compatibility notes
 
