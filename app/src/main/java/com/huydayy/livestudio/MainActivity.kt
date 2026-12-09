@@ -216,9 +216,10 @@ class MainActivity : ComponentActivity() {
                         recordingActive = PlaybackCaptureStatus.recordingActive,
                         recordings = recordings,
                         playingRecordingName = playingRecordingName,
-                        selectedTrackName = selectedTrackNames.firstOrNull(),
-                        selectedTrackSize = selectedTrackSizes.firstOrNull(),
-                        queuedTrackNames = selectedTrackNames.drop(1),
+                        selectedTrackName = selectedTrackNames.getOrNull(PlaybackCaptureStatus.localTrackIndex),
+                        selectedTrackSize = selectedTrackSizes.getOrNull(PlaybackCaptureStatus.localTrackIndex),
+                        queuedTrackNames = selectedTrackNames,
+                        currentTrackIndex = PlaybackCaptureStatus.localTrackIndex,
                         onNextLocalTrack = { PlaybackCaptureService.nextLocalTrack(this@MainActivity) },
                         onChooseTrack = { localTrackPicker.launch(arrayOf("audio/*")) },
                         onPauseResumeLocalTrack = {
@@ -431,6 +432,7 @@ private fun StudioDashboard(
     selectedTrackName: String?,
     selectedTrackSize: Long?,
     queuedTrackNames: List<String>,
+    currentTrackIndex: Int,
     onNextLocalTrack: () -> Unit,
     onChooseTrack: () -> Unit,
     onPlayLocalTrack: () -> Unit,
@@ -530,6 +532,7 @@ private fun StudioDashboard(
             trackName = selectedTrackName,
             trackSize = selectedTrackSize,
             queuedTrackNames = queuedTrackNames,
+            currentTrackIndex = currentTrackIndex,
             onNext = onNextLocalTrack,
             isPlaying = localTrackActive,
             isPaused = localTrackPaused,
@@ -1005,6 +1008,7 @@ private fun LocalTrackPickerCard(
     trackName: String?,
     trackSize: Long?,
     queuedTrackNames: List<String>,
+    currentTrackIndex: Int,
     onNext: () -> Unit,
     isPlaying: Boolean,
     isPaused: Boolean,
@@ -1033,12 +1037,13 @@ private fun LocalTrackPickerCard(
             Text("KARAOKE • NHẠC TỪ ĐIỆN THOẠI", color = StudioMint, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Text(trackName ?: "Chưa chọn bài hát", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             if (queuedTrackNames.isNotEmpty()) {
-                Text("PLAYLIST • ${queuedTrackNames.size + 1} BÀI", color = StudioMint, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                queuedTrackNames.take(4).forEachIndexed { index, name ->
-                    Text("${index + 2}. $name", color = StudioMuted, fontSize = 11.sp, maxLines = 1)
+                val upcomingTracks = queuedTrackNames.drop(currentTrackIndex + 1)
+                Text("PLAYLIST • ${queuedTrackNames.size} BÀI • ${(currentTrackIndex + 1).coerceAtMost(queuedTrackNames.size)}/${queuedTrackNames.size}", color = StudioMint, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                upcomingTracks.take(4).forEachIndexed { index, name ->
+                    Text("${currentTrackIndex + index + 2}. $name", color = StudioMuted, fontSize = 11.sp, maxLines = 1)
                 }
-                if (queuedTrackNames.size > 4) {
-                    Text("+ ${queuedTrackNames.size - 4} bài trong hàng đợi", color = StudioMuted, fontSize = 10.sp)
+                if (upcomingTracks.size > 4) {
+                    Text("+ ${upcomingTracks.size - 4} bài trong hàng đợi", color = StudioMuted, fontSize = 10.sp)
                 }
             }
             if (trackSize != null) {
@@ -1099,7 +1104,7 @@ private fun LocalTrackPickerCard(
             }
             OutlinedButton(
                 onClick = onNext,
-                enabled = isPlaying && queuedTrackNames.isNotEmpty(),
+                enabled = isPlaying && currentTrackIndex < queuedTrackNames.lastIndex,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp)
             ) {
