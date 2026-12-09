@@ -85,6 +85,7 @@ class MainActivity : ComponentActivity() {
             var dspSettings by remember { mutableStateOf(AudioDspSettings()) }
             var microphoneGain by remember { mutableStateOf(1.0f) }
             var musicGain by remember { mutableStateOf(1.0f) }
+            var pitchSemitones by remember { mutableStateOf(0f) }
             var recordings by remember { mutableStateOf(listStudioRecordings()) }
             var playingRecordingName by remember { mutableStateOf<String?>(null) }
             var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
@@ -116,6 +117,7 @@ class MainActivity : ComponentActivity() {
                         projectionData,
                         microphoneGain = microphoneGain,
                         musicGain = musicGain,
+                        pitchSemitones = pitchSemitones,
                         dspSettings = dspSettings
                     )
                 } else {
@@ -236,6 +238,13 @@ class MainActivity : ComponentActivity() {
                         },
                         microphoneGain = microphoneGain,
                         musicGain = musicGain,
+                        pitchSemitones = pitchSemitones,
+                        onPitchChange = { value ->
+                            pitchSemitones = value.coerceIn(-12f, 12f)
+                            if (PlaybackCaptureStatus.active) {
+                                PlaybackCaptureService.setPitchSemitones(this@MainActivity, pitchSemitones)
+                            }
+                        },
                         onMixerGainsChange = { mic, music ->
                             microphoneGain = mic
                             musicGain = music
@@ -328,6 +337,8 @@ private fun StudioDashboard(
     onShareRecording: (File) -> Unit,
     microphoneGain: Float,
     musicGain: Float,
+    pitchSemitones: Float,
+    onPitchChange: (Float) -> Unit,
     onMixerGainsChange: (Float, Float) -> Unit,
     onTogglePlaybackCapture: () -> Unit,
     onToggleRecording: () -> Unit,
@@ -506,6 +517,17 @@ private fun StudioDashboard(
                     valueRange = 0f..2f,
                     valueSuffix = "x"
                 ) { onMixerGainsChange(microphoneGain, it) }
+                DspSlider(
+                    label = "PITCH NHẠC • GIỮ NGUYÊN TEMPO",
+                    value = pitchSemitones,
+                    valueRange = -12f..12f,
+                    valueSuffix = " st"
+                ) { onPitchChange(it) }
+                Text(
+                    "0 st = gốc • ±12 semitone = ±1 quãng tám. Xử lý chỉ áp dụng cho nhạc nền, không đổi tốc độ phát.",
+                    color = StudioMuted,
+                    fontSize = 10.sp
+                )
             }
         }
 
