@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <cmath>
 #include <memory>
 #include <mutex>
 
@@ -154,6 +155,16 @@ public:
         constexpr uint64_t kMaxCallbackFrames = 4096;
         const float micGain = microphoneGainMilli_.load(std::memory_order_relaxed) * 0.001f;
         const float musicGain = musicGainMilli_.load(std::memory_order_relaxed) * 0.001f;
+        const bool dspEnabled = dspEnabled_.load(std::memory_order_relaxed) != 0;
+        const float lowGain = dspLowGainMilli_.load(std::memory_order_relaxed) * 0.001f;
+        const float midGain = dspMidGainMilli_.load(std::memory_order_relaxed) * 0.001f;
+        const float highGain = dspHighGainMilli_.load(std::memory_order_relaxed) * 0.001f;
+        const float gateThreshold = dspGateThresholdMicro_.load(std::memory_order_relaxed) * 0.000001f;
+        const float compressorThreshold = dspCompressorThresholdMicro_.load(std::memory_order_relaxed) * 0.000001f;
+        const float compressorRatio = dspCompressorRatioMilli_.load(std::memory_order_relaxed) * 0.001f;
+        const float deEsser = dspDeEsserMilli_.load(std::memory_order_relaxed) * 0.001f;
+        if (dspEnabled && !dspWasEnabled_) resetDspState();
+        dspWasEnabled_ = dspEnabled;
         uint64_t processed = 0;
         const uint64_t totalFrames = static_cast<uint64_t>(numFrames);
 
@@ -163,7 +174,14 @@ public:
             playbackRing_.read(playbackScratch_.data(), frames * kOutputChannels);
 
             for (uint64_t frame = 0; frame < frames; ++frame) {
-                const float mic = microphoneScratch_[frame] * micGain;
+                float micSample = microphoneScratch_[frame];
+                if (dspEnabled) {
+                    micSample = processMicrophoneSample(
+                        micSample, lowGain, midGain, highGain,
+                        gateThreshold, compressorThreshold, compressorRatio, deEsser
+                    );
+                }
+                const float mic = micSample * micGain;
                 const uint64_t stereoIndex = frame * kOutputChannels;
                 const uint64_t outputIndex = (processed + frame) * kOutputChannels;
                 output[outputIndex] = std::clamp(
@@ -197,7 +215,83 @@ public:
         );
     }
 
+    void setDspSettings(
+        bool enabled, float lowDb, float midDb, float highDb,
+        float gateDb, float compressorDb, float ratio, float deEsser
+    ) noexcept {
+        const auto gainMilli = [](float db) {
+            return static_cast<int32_t>(std::pow(10.0f, std::clamp(db, -18.0f, 12.0f) / 20.0f) * 1000.0f);
+        };
+        const auto thresholdMicro = [](float db) {
+            return static_cast<int32_t>(std::pow(10.0f, std::clamp(db, -90.0f, -3.0f) / 20.0f) * 1000000.0f);
+        };
+        dspLowGainMilli_.store(gainMilli(lowDb), std::memory_order_relaxed);
+        dspMidGainMilli_.store(gainMilli(midDb), std::memory_order_relaxed);
+        dspHighGainMilli_.store(gainMilli(highDb), std::memory_order_relaxed);
+        dspGateThresholdMicro_.store(thresholdMicro(std::clamp(gateDb, -90.0f, -10.0f)), std::memory_order_relaxed);
+        dspCompressorThresholdMicro_.store(thresholdMicro(std::clamp(compressorDb, -36.0f, -3.0f)), std::memory_order_relaxed);
+        dspCompressorRatioMilli_.store(static_cast<int32_t>(std::clamp(ratio, 1.0f, 12.0f) * 1000.0f), std::memory_order_relaxed);
+        dspDeEsserMilli_.store(static_cast<int32_t>(std::clamp(deEsser, 0.0f, 1.0f) * 1000.0f), std::memory_order_relaxed);
+        dspEnabled_.store(enabled ? 1 : 0, std::memory_order_release);
+    }
+
 private:
+    void resetDspState() noexcept {
+        lowState_ = 0.0f;
+        lowMidState_ = 0.0f;
+        detector_ = 0.0f;
+        sibilanceDetector_ = 0.0f;
+        gateGain_ = 1.0f;
+        compressorGain_ = 1.0f;
+    }
+
+    float processMicrophoneSample(
+        float input, float lowGain, float midGain, float highGain,
+        float gateThreshold, float compressorThreshold, float ratio, float deEsser
+    ) noexcept {
+        constexpr float lowAlpha = 0.0233f;
+        constexpr float midAlpha = 0.3672f;
+        constexpr float detectorAttack = 0.00208f;
+        constexpr float detectorRelease = 0.000208f;
+        constexpr float gateAttack = 0.00416f;
+        constexpr float gateRelease = 0.000260f;
+        constexpr float sibilanceAttack = 0.00692f;
+        constexpr float sibilanceRelease = 0.000347f;
+
+        lowState_ += lowAlpha * (input - lowState_);
+        lowMidState_ += midAlpha * (input - lowMidState_);
+        const float low = lowState_;
+        const float high = input - lowMidState_;
+        const float mid = input - low - high;
+        float sample = low * lowGain + mid * midGain + high * highGain;
+
+        const float magnitude = std::fabs(sample);
+        const float detectorCoefficient = magnitude > detector_ ? detectorAttack : detectorRelease;
+        detector_ += detectorCoefficient * (magnitude - detector_);
+        const float gateTarget = detector_ >= gateThreshold ? 1.0f : 0.12f;
+        const float gateCoefficient = gateTarget > gateGain_ ? gateAttack : gateRelease;
+        gateGain_ += gateCoefficient * (gateTarget - gateGain_);
+        sample *= gateGain_;
+
+        const float level = std::fabs(sample);
+        float targetGain = 1.0f;
+        if (level > compressorThreshold && ratio > 1.0f) {
+            const float compressed = compressorThreshold + (level - compressorThreshold) / ratio;
+            targetGain = std::clamp(compressed / level, 0.08f, 1.0f);
+        }
+        const float compressorCoefficient = targetGain < compressorGain_ ? detectorAttack : detectorRelease;
+        compressorGain_ += compressorCoefficient * (targetGain - compressorGain_);
+        sample *= compressorGain_;
+
+        const float highMagnitude = std::fabs(high);
+        const float sibilanceCoefficient = highMagnitude > sibilanceDetector_ ? sibilanceAttack : sibilanceRelease;
+        sibilanceDetector_ += sibilanceCoefficient * (highMagnitude - sibilanceDetector_);
+        if (deEsser > 0.0f && sibilanceDetector_ > 0.08f) {
+            const float reduction = std::clamp((sibilanceDetector_ - 0.08f) * 1.8f, 0.0f, 0.65f) * deEsser;
+            sample -= high * reduction;
+        }
+        return std::clamp(sample / (1.0f + std::fabs(sample) * 0.18f), -1.0f, 1.0f);
+    }
     void closeStreamsLocked() {
         started_ = false;
         if (outputStream_) {
@@ -225,6 +319,22 @@ private:
     // 64-bit Android ABIs; gain resolution remains 0.001x.
     std::atomic<int32_t> microphoneGainMilli_{1000};
     std::atomic<int32_t> musicGainMilli_{1000};
+    std::atomic<int32_t> dspEnabled_{0};
+    std::atomic<int32_t> dspLowGainMilli_{1000};
+    std::atomic<int32_t> dspMidGainMilli_{1000};
+    std::atomic<int32_t> dspHighGainMilli_{1000};
+    std::atomic<int32_t> dspGateThresholdMicro_{1000};
+    std::atomic<int32_t> dspCompressorThresholdMicro_{12589};
+    std::atomic<int32_t> dspCompressorRatioMilli_{2000};
+    std::atomic<int32_t> dspDeEsserMilli_{0};
+    // These filter/envelope states are owned exclusively by the output callback.
+    float lowState_ = 0.0f;
+    float lowMidState_ = 0.0f;
+    float detector_ = 0.0f;
+    float sibilanceDetector_ = 0.0f;
+    float gateGain_ = 1.0f;
+    float compressorGain_ = 1.0f;
+    bool dspWasEnabled_ = false;
 
     friend class MicrophoneInputCallback;
 };
@@ -278,6 +388,18 @@ Java_com_huydayy_livestudio_audio_OboeMixerEngine_nativeSetGains(
 ) {
     if (StudioMixer* mixer = fromHandle(handle)) {
         mixer->setGains(microphoneGain, musicGain);
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_huydayy_livestudio_audio_OboeMixerEngine_nativeSetDspSettings(
+    JNIEnv* /*env*/, jobject /*thiz*/, jlong handle, jboolean enabled,
+    jfloat lowDb, jfloat midDb, jfloat highDb, jfloat gateDb,
+    jfloat compressorDb, jfloat ratio, jfloat deEsser
+) {
+    if (StudioMixer* mixer = fromHandle(handle)) {
+        mixer->setDspSettings(enabled == JNI_TRUE, lowDb, midDb, highDb,
+                               gateDb, compressorDb, ratio, deEsser);
     }
 }
 
