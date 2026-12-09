@@ -223,10 +223,17 @@ class PlaybackCaptureService : Service() {
         worker = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
             val resampler = Pcm16StereoResampler(SAMPLE_RATE)
+            var hasDecoderFormat = false
             try {
                 MediaCodecTrackDecoder(this, uri).decode(
                     shouldContinue = { running },
-                    onFormat = { resampler.reset() },
+                    onFormat = {
+                        if (hasDecoderFormat && running) {
+                            pushLocalTrackSamples(nativeMixer, resampler.flush())
+                        }
+                        resampler.reset()
+                        hasDecoderFormat = true
+                    },
                     onPcm = { pcm, format ->
                         if (running) {
                             val converted = resampler.convert(
