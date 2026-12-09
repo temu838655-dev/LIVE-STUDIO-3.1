@@ -163,6 +163,11 @@ public:
         const float compressorThreshold = dspCompressorThresholdMicro_.load(std::memory_order_relaxed) * 0.000001f;
         const float compressorRatio = dspCompressorRatioMilli_.load(std::memory_order_relaxed) * 0.001f;
         const float deEsser = dspDeEsserMilli_.load(std::memory_order_relaxed) * 0.001f;
+        const float echoMix = dspEchoMixMilli_.load(std::memory_order_relaxed) * 0.001f;
+        const float reverbMix = dspReverbMixMilli_.load(std::memory_order_relaxed) * 0.001f;
+        const uint32_t echoDelaySamples = static_cast<uint32_t>(
+            dspEchoDelaySamples_.load(std::memory_order_relaxed)
+        );
         if (dspEnabled && !dspWasEnabled_) resetDspState();
         dspWasEnabled_ = dspEnabled;
         uint64_t processed = 0;
@@ -178,7 +183,8 @@ public:
                 if (dspEnabled) {
                     micSample = processMicrophoneSample(
                         micSample, lowGain, midGain, highGain,
-                        gateThreshold, compressorThreshold, compressorRatio, deEsser
+                        gateThreshold, compressorThreshold, compressorRatio, deEsser,
+                        echoMix, reverbMix, echoDelaySamples
                     );
                 }
                 const float mic = micSample * micGain;
@@ -217,7 +223,8 @@ public:
 
     void setDspSettings(
         bool enabled, float lowDb, float midDb, float highDb,
-        float gateDb, float compressorDb, float ratio, float deEsser
+        float gateDb, float compressorDb, float ratio, float deEsser,
+        float echoMix, float reverbMix, float echoDelayMs
     ) noexcept {
         const auto gainMilli = [](float db) {
             return static_cast<int32_t>(std::pow(10.0f, std::clamp(db, -18.0f, 12.0f) / 20.0f) * 1000.0f);
@@ -232,6 +239,10 @@ public:
         dspCompressorThresholdMicro_.store(thresholdMicro(std::clamp(compressorDb, -36.0f, -3.0f)), std::memory_order_relaxed);
         dspCompressorRatioMilli_.store(static_cast<int32_t>(std::clamp(ratio, 1.0f, 12.0f) * 1000.0f), std::memory_order_relaxed);
         dspDeEsserMilli_.store(static_cast<int32_t>(std::clamp(deEsser, 0.0f, 1.0f) * 1000.0f), std::memory_order_relaxed);
+        dspEchoMixMilli_.store(static_cast<int32_t>(std::clamp(echoMix, 0.0f, 0.65f) * 1000.0f), std::memory_order_relaxed);
+        dspReverbMixMilli_.store(static_cast<int32_t>(std::clamp(reverbMix, 0.0f, 0.65f) * 1000.0f), std::memory_order_relaxed);
+        const float boundedEchoMs = std::clamp(echoDelayMs, 80.0f, 600.0f);
+        dspEchoDelaySamples_.store(static_cast<int32_t>(boundedEchoMs * 48.0f), std::memory_order_relaxed);
         dspEnabled_.store(enabled ? 1 : 0, std::memory_order_release);
     }
 
@@ -243,11 +254,18 @@ private:
         sibilanceDetector_ = 0.0f;
         gateGain_ = 1.0f;
         compressorGain_ = 1.0f;
+        echoDelay_.fill(0.0f);
+        reverbDelayA_.fill(0.0f);
+        reverbDelayB_.fill(0.0f);
+        reverbDelayC_.fill(0.0f);
+        echoWriteIndex_ = 0;
+        reverbWriteIndex_ = 0;
     }
 
     float processMicrophoneSample(
         float input, float lowGain, float midGain, float highGain,
-        float gateThreshold, float compressorThreshold, float ratio, float deEsser
+        float gateThreshold, float compressorThreshold, float ratio, float deEsser,
+        float echoMix, float reverbMix, uint32_t echoDelaySamples
     ) noexcept {
         constexpr float lowAlpha = 0.0233f;
         constexpr float midAlpha = 0.3672f;
@@ -290,7 +308,28 @@ private:
             const float reduction = std::clamp((sibilanceDetector_ - 0.08f) * 1.8f, 0.0f, 0.65f) * deEsser;
             sample -= high * reduction;
         }
-        return std::clamp(sample / (1.0f + std::fabs(sample) * 0.18f), -1.0f, 1.0f);
+        // Echo uses a fixed 600 ms circular buffer with a bounded feedback path.
+        constexpr uint32_t kEchoCapacity = 28'800;
+        constexpr float kEchoFeedback = 0.32f;
+        const uint32_t safeDelay = std::clamp(echoDelaySamples, 3'840u, kEchoCapacity);
+        const uint32_t echoReadIndex =
+            (echoWriteIndex_ + kEchoCapacity - safeDelay) % kEchoCapacity;
+        const float delayed = echoDelay_[echoReadIndex];
+        echoDelay_[echoWriteIndex_] = sample + delayed * kEchoFeedback;
+        echoWriteIndex_ = (echoWriteIndex_ + 1u) % kEchoCapacity;
+
+        // Three short feedback comb lines create a restrained room-like tail.
+        const float roomA = reverbDelayA_[reverbWriteIndex_ % kReverbDelayA];
+        const float roomB = reverbDelayB_[reverbWriteIndex_ % kReverbDelayB];
+        const float roomC = reverbDelayC_[reverbWriteIndex_ % kReverbDelayC];
+        reverbDelayA_[reverbWriteIndex_ % kReverbDelayA] = sample + roomA * 0.68f;
+        reverbDelayB_[reverbWriteIndex_ % kReverbDelayB] = sample + roomB * 0.61f;
+        reverbDelayC_[reverbWriteIndex_ % kReverbDelayC] = sample + roomC * 0.56f;
+        reverbWriteIndex_ = (reverbWriteIndex_ + 1u) % kReverbDelayA;
+
+        const float wet = sample + delayed * echoMix +
+            ((roomA + roomB + roomC) / 3.0f) * reverbMix;
+        return std::clamp(wet / (1.0f + std::fabs(wet) * 0.18f), -1.0f, 1.0f);
     }
     void closeStreamsLocked() {
         started_ = false;
@@ -327,7 +366,19 @@ private:
     std::atomic<int32_t> dspCompressorThresholdMicro_{12589};
     std::atomic<int32_t> dspCompressorRatioMilli_{2000};
     std::atomic<int32_t> dspDeEsserMilli_{0};
-    // These filter/envelope states are owned exclusively by the output callback.
+    std::atomic<int32_t> dspEchoMixMilli_{0};
+    std::atomic<int32_t> dspReverbMixMilli_{0};
+    std::atomic<int32_t> dspEchoDelaySamples_{11'520};
+    // These filter/envelope and delay states are owned exclusively by the output callback.
+    static constexpr uint32_t kReverbDelayA = 4096;
+    static constexpr uint32_t kReverbDelayB = 6144;
+    static constexpr uint32_t kReverbDelayC = 8192;
+    std::array<float, 28'800> echoDelay_{};
+    std::array<float, kReverbDelayA> reverbDelayA_{};
+    std::array<float, kReverbDelayB> reverbDelayB_{};
+    std::array<float, kReverbDelayC> reverbDelayC_{};
+    uint32_t echoWriteIndex_ = 0;
+    uint32_t reverbWriteIndex_ = 0;
     float lowState_ = 0.0f;
     float lowMidState_ = 0.0f;
     float detector_ = 0.0f;
@@ -395,11 +446,13 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_huydayy_livestudio_audio_OboeMixerEngine_nativeSetDspSettings(
     JNIEnv* /*env*/, jobject /*thiz*/, jlong handle, jboolean enabled,
     jfloat lowDb, jfloat midDb, jfloat highDb, jfloat gateDb,
-    jfloat compressorDb, jfloat ratio, jfloat deEsser
+    jfloat compressorDb, jfloat ratio, jfloat deEsser,
+    jfloat echoMix, jfloat reverbMix, jfloat echoDelayMs
 ) {
     if (StudioMixer* mixer = fromHandle(handle)) {
         mixer->setDspSettings(enabled == JNI_TRUE, lowDb, midDb, highDb,
-                               gateDb, compressorDb, ratio, deEsser);
+                               gateDb, compressorDb, ratio, deEsser,
+                               echoMix, reverbMix, echoDelayMs);
     }
 }
 
