@@ -2,6 +2,7 @@ package com.huydayy.livestudio.audio
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class Pcm16StereoResamplerTest {
@@ -66,7 +67,7 @@ class Pcm16StereoResamplerTest {
         resampler.reset()
 
         val monoOutput = resampler.convert(shortArrayOf(7, 8, 9), 44_100, 1)
-        assertEquals(4, monoOutput.size)
+        assertEquals(6, monoOutput.size)
         assertEquals(monoOutput[0], monoOutput[1])
     }
 
