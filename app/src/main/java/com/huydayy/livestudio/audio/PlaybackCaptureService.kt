@@ -336,6 +336,9 @@ class PlaybackCaptureService : Service() {
         private const val EXTRA_DSP_COMPRESSOR = "mixer_dsp_compressor"
         private const val EXTRA_DSP_RATIO = "mixer_dsp_ratio"
         private const val EXTRA_DSP_DE_ESSER = "mixer_dsp_de_esser"
+        private const val EXTRA_DSP_ECHO_MIX = "mixer_dsp_echo_mix"
+        private const val EXTRA_DSP_REVERB_MIX = "mixer_dsp_reverb_mix"
+        private const val EXTRA_DSP_ECHO_DELAY = "mixer_dsp_echo_delay"
         private const val EXTRA_MIC_GAIN = "mixer_microphone_gain"
         private const val EXTRA_MUSIC_GAIN = "mixer_music_gain"
         private const val EXTRA_RESULT_CODE = "projection_result_code"
@@ -354,6 +357,9 @@ class PlaybackCaptureService : Service() {
                 .putExtra(EXTRA_DSP_COMPRESSOR, settings.compressorThresholdDb)
                 .putExtra(EXTRA_DSP_RATIO, settings.compressorRatio)
                 .putExtra(EXTRA_DSP_DE_ESSER, settings.deEsserAmount)
+                .putExtra(EXTRA_DSP_ECHO_MIX, settings.echoMix)
+                .putExtra(EXTRA_DSP_REVERB_MIX, settings.reverbMix)
+                .putExtra(EXTRA_DSP_ECHO_DELAY, settings.echoDelayMs)
         }
 
         private fun readDspSettings(intent: Intent): AudioDspSettings = AudioDspSettings(
@@ -364,7 +370,10 @@ class PlaybackCaptureService : Service() {
             gateThresholdDb = intent.getFloatExtra(EXTRA_DSP_GATE, -60f),
             compressorThresholdDb = intent.getFloatExtra(EXTRA_DSP_COMPRESSOR, -18f),
             compressorRatio = intent.getFloatExtra(EXTRA_DSP_RATIO, 2f),
-            deEsserAmount = intent.getFloatExtra(EXTRA_DSP_DE_ESSER, 0f)
+            deEsserAmount = intent.getFloatExtra(EXTRA_DSP_DE_ESSER, 0f),
+            echoMix = intent.getFloatExtra(EXTRA_DSP_ECHO_MIX, 0f),
+            reverbMix = intent.getFloatExtra(EXTRA_DSP_REVERB_MIX, 0f),
+            echoDelayMs = intent.getFloatExtra(EXTRA_DSP_ECHO_DELAY, 240f)
         )
 
         fun start(
