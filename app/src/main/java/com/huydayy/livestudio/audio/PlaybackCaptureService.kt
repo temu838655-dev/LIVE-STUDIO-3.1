@@ -377,15 +377,14 @@ class PlaybackCaptureService : Service() {
                     }
 
                     if (!running) break
-                    if (decoderFailure != null && !pendingNextTrack.get()) {
-                        throw decoderFailure
-                    }
-
                     val skipRequested = pendingNextTrack.getAndSet(false)
                     val nextUri = localTrackQueue.poll()?.let(android.net.Uri::parse)
+                    if (decoderFailure != null && nextUri == null) {
+                        throw decoderFailure
+                    }
                     if (nextUri != null) {
                         val nextTrackIndex = PlaybackCaptureStatus.localTrackIndex + 1
-                        if (skipRequested) {
+                        if (skipRequested || decoderFailure != null) {
                             nativeMixer.flushPlaybackQueue()
                         } else {
                             pushLocalTrackSamples(nativeMixer, resampler.flush())
@@ -398,6 +397,7 @@ class PlaybackCaptureService : Service() {
                             true,
                             when {
                                 localTrackPaused -> "Đã chuyển bài • nhạc vẫn tạm dừng"
+                                decoderFailure != null -> "Bài trước bị lỗi • đang chuyển bài tiếp theo"
                                 skipRequested -> "Đang chuyển sang bài tiếp theo"
                                 else -> "Đang tự động phát bài tiếp theo"
                             },
