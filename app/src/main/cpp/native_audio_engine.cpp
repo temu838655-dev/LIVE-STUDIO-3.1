@@ -13,6 +13,8 @@ namespace {
 constexpr int32_t kSampleRate = 48000;
 constexpr int32_t kOutputChannels = 2;
 constexpr uint64_t kRingCapacity = 1u << 15;
+static_assert(std::atomic<uint32_t>::is_always_lock_free,
+              "Audio ring indices must be lock-free on supported ABIs");
 
 template <uint64_t Capacity>
 class FloatRingBuffer {
@@ -20,28 +22,28 @@ class FloatRingBuffer {
 
 public:
     uint64_t write(const float* source, uint64_t count) noexcept {
-        const uint64_t writeIndex = writeIndex_.load(std::memory_order_relaxed);
-        const uint64_t readIndex = readIndex_.load(std::memory_order_acquire);
+        const uint32_t writeIndex = writeIndex_.load(std::memory_order_relaxed);
+        const uint32_t readIndex = readIndex_.load(std::memory_order_acquire);
         const uint64_t available = Capacity - (writeIndex - readIndex);
         const uint64_t accepted = std::min(count, available);
 
         for (uint64_t i = 0; i < accepted; ++i) {
             samples_[(writeIndex + i) & (Capacity - 1)] = source[i];
         }
-        writeIndex_.store(writeIndex + accepted, std::memory_order_release);
+        writeIndex_.store(writeIndex + static_cast<uint32_t>(accepted), std::memory_order_release);
         return accepted;
     }
 
     uint64_t read(float* destination, uint64_t count) noexcept {
-        const uint64_t readIndex = readIndex_.load(std::memory_order_relaxed);
-        const uint64_t writeIndex = writeIndex_.load(std::memory_order_acquire);
+        const uint32_t readIndex = readIndex_.load(std::memory_order_relaxed);
+        const uint32_t writeIndex = writeIndex_.load(std::memory_order_acquire);
         const uint64_t available = writeIndex - readIndex;
         const uint64_t copied = std::min(count, available);
 
         for (uint64_t i = 0; i < copied; ++i) {
             destination[i] = samples_[(readIndex + i) & (Capacity - 1)];
         }
-        readIndex_.store(readIndex + copied, std::memory_order_release);
+        readIndex_.store(readIndex + static_cast<uint32_t>(copied), std::memory_order_release);
 
         for (uint64_t i = copied; i < count; ++i) {
             destination[i] = 0.0f;
@@ -56,8 +58,8 @@ public:
 
 private:
     alignas(64) std::array<float, Capacity> samples_{};
-    alignas(64) std::atomic<uint64_t> writeIndex_{0};
-    alignas(64) std::atomic<uint64_t> readIndex_{0};
+    alignas(64) std::atomic<uint32_t> writeIndex_{0};
+    alignas(64) std::atomic<uint32_t> readIndex_{0};
 };
 
 class StudioMixer;
