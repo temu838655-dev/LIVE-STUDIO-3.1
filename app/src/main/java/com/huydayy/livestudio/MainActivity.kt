@@ -269,6 +269,21 @@ class MainActivity : ComponentActivity() {
                         selectedTrackSize = selectedTrackSizes.getOrNull(PlaybackCaptureStatus.localTrackIndex),
                         queuedTrackNames = selectedTrackNames,
                         currentTrackIndex = PlaybackCaptureStatus.localTrackIndex,
+                        canEditPlaylist = !PlaybackCaptureStatus.localTrackActive,
+                        onRemoveTrack = { index ->
+                            if (!PlaybackCaptureStatus.localTrackActive && index in selectedTrackUriStrings.indices) {
+                                selectedTrackUriStrings = selectedTrackUriStrings.toMutableList().apply { removeAt(index) }
+                                selectedTrackNames = selectedTrackNames.toMutableList().apply { if (index in indices) removeAt(index) }
+                                selectedTrackSizeStrings = selectedTrackSizeStrings.toMutableList().apply { if (index in indices) removeAt(index) }
+                            }
+                        },
+                        onMoveTrack = { from, to ->
+                            if (!PlaybackCaptureStatus.localTrackActive && from in selectedTrackUriStrings.indices && to in selectedTrackUriStrings.indices) {
+                                selectedTrackUriStrings = selectedTrackUriStrings.toMutableList().apply { add(to, removeAt(from)) }
+                                selectedTrackNames = selectedTrackNames.toMutableList().apply { if (from in indices && to <= size) add(to, removeAt(from)) }
+                                selectedTrackSizeStrings = selectedTrackSizeStrings.toMutableList().apply { if (from in indices && to <= size) add(to, removeAt(from)) }
+                            }
+                        },
                         onNextLocalTrack = { PlaybackCaptureService.nextLocalTrack(this@MainActivity) },
                         canPlayPreviousTrack = PlaybackCaptureStatus.canPlayPreviousTrack,
                         onPreviousLocalTrack = { PlaybackCaptureService.previousLocalTrack(this@MainActivity) },
@@ -484,6 +499,9 @@ private fun StudioDashboard(
     selectedTrackSize: Long?,
     queuedTrackNames: List<String>,
     currentTrackIndex: Int,
+    canEditPlaylist: Boolean,
+    onRemoveTrack: (Int) -> Unit,
+    onMoveTrack: (Int, Int) -> Unit,
     onNextLocalTrack: () -> Unit,
     canPlayPreviousTrack: Boolean,
     onPreviousLocalTrack: () -> Unit,
@@ -586,6 +604,9 @@ private fun StudioDashboard(
             trackSize = selectedTrackSize,
             queuedTrackNames = queuedTrackNames,
             currentTrackIndex = currentTrackIndex,
+            canEditPlaylist = canEditPlaylist,
+            onRemoveTrack = onRemoveTrack,
+            onMoveTrack = onMoveTrack,
             onNext = onNextLocalTrack,
             canPlayPrevious = canPlayPreviousTrack,
             onPrevious = onPreviousLocalTrack,
@@ -1064,6 +1085,9 @@ private fun LocalTrackPickerCard(
     trackSize: Long?,
     queuedTrackNames: List<String>,
     currentTrackIndex: Int,
+    canEditPlaylist: Boolean,
+    onRemoveTrack: (Int) -> Unit,
+    onMoveTrack: (Int, Int) -> Unit,
     onNext: () -> Unit,
     canPlayPrevious: Boolean,
     onPrevious: () -> Unit,
@@ -1096,11 +1120,38 @@ private fun LocalTrackPickerCard(
             if (queuedTrackNames.isNotEmpty()) {
                 val upcomingTracks = queuedTrackNames.drop(currentTrackIndex + 1)
                 Text("PLAYLIST • ${queuedTrackNames.size} BÀI • ${(currentTrackIndex + 1).coerceAtMost(queuedTrackNames.size)}/${queuedTrackNames.size}", color = StudioMint, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                upcomingTracks.take(4).forEachIndexed { index, name ->
-                    Text("${currentTrackIndex + index + 2}. $name", color = StudioMuted, fontSize = 11.sp, maxLines = 1)
+                queuedTrackNames.forEachIndexed { index, name ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            "${index + 1}. $name",
+                            color = if (index == currentTrackIndex && isPlaying) StudioMint else StudioMuted,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedButton(
+                            onClick = { onMoveTrack(index, index - 1) },
+                            enabled = canEditPlaylist && index > 0,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 7.dp, vertical = 0.dp)
+                        ) { Text("↑", fontSize = 11.sp) }
+                        OutlinedButton(
+                            onClick = { onMoveTrack(index, index + 1) },
+                            enabled = canEditPlaylist && index < queuedTrackNames.lastIndex,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 7.dp, vertical = 0.dp)
+                        ) { Text("↓", fontSize = 11.sp) }
+                        OutlinedButton(
+                            onClick = { onRemoveTrack(index) },
+                            enabled = canEditPlaylist,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 7.dp, vertical = 0.dp)
+                        ) { Text("×", fontSize = 11.sp) }
+                    }
                 }
-                if (upcomingTracks.size > 4) {
-                    Text("+ ${upcomingTracks.size - 4} bài trong hàng đợi", color = StudioMuted, fontSize = 10.sp)
+                if (!canEditPlaylist) {
+                    Text("Tạm khóa chỉnh sửa playlist khi đang phát để tránh lệch hàng đợi.", color = StudioMuted, fontSize = 9.sp)
                 }
             }
             if (trackSize != null) {
