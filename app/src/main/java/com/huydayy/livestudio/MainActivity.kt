@@ -68,6 +68,8 @@ class MainActivity : ComponentActivity() {
             var monitorStatus by remember { mutableStateOf("Chưa bật nghe thử") }
             var monitorActive by remember { mutableStateOf(false) }
             var dspSettings by remember { mutableStateOf(AudioDspSettings()) }
+            var microphoneGain by remember { mutableStateOf(1.0f) }
+            var musicGain by remember { mutableStateOf(1.0f) }
             var devices by remember { mutableStateOf(deviceMonitor.readDevices()) }
             var microphonePermission by remember {
                 mutableStateOf(
@@ -93,7 +95,9 @@ class MainActivity : ComponentActivity() {
                     PlaybackCaptureService.start(
                         this@MainActivity,
                         result.resultCode,
-                        projectionData
+                        projectionData,
+                        microphoneGain = microphoneGain,
+                        musicGain = musicGain
                     )
                 } else {
                     PlaybackCaptureStatus.update(
@@ -134,23 +138,41 @@ class MainActivity : ComponentActivity() {
                         dspSettings = dspSettings,
                         playbackCaptureStatus = PlaybackCaptureStatus.message,
                         playbackCaptureActive = PlaybackCaptureStatus.active,
+                        microphoneGain = microphoneGain,
+                        musicGain = musicGain,
+                        onMixerGainsChange = { mic, music ->
+                            microphoneGain = mic
+                            musicGain = music
+                            if (PlaybackCaptureStatus.active) {
+                                PlaybackCaptureService.setMixerGains(
+                                    this@MainActivity, mic, music
+                                )
+                            }
+                        },
                         onTogglePlaybackCapture = {
                             if (PlaybackCaptureStatus.active) {
                                 PlaybackCaptureService.stop(this@MainActivity)
-                            } else if (!microphonePermission) {
-                                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                                val manager = getSystemService(
-                                    MEDIA_PROJECTION_SERVICE
-                                ) as MediaProjectionManager
-                                playbackCaptureLauncher.launch(
-                                    manager.createScreenCaptureIntent()
-                                )
                             } else {
-                                PlaybackCaptureStatus.update(
-                                    false,
-                                    "Yêu cầu Android 10 trở lên"
-                                )
+                                if (monitorActive) {
+                                    monitorEngine.stop()
+                                    monitorActive = false
+                                    monitorStatus = "Đã dừng nghe thử — Oboe đang chiếm đường microphone"
+                                }
+                                if (!microphonePermission) {
+                                    permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                                    val manager = getSystemService(
+                                        MEDIA_PROJECTION_SERVICE
+                                    ) as MediaProjectionManager
+                                    playbackCaptureLauncher.launch(
+                                        manager.createScreenCaptureIntent()
+                                    )
+                                } else {
+                                    PlaybackCaptureStatus.update(
+                                        false,
+                                        "Yêu cầu Android 10 trở lên"
+                                    )
+                                }
                             }
                         },
                         onDspSettingsChange = { settings ->
@@ -187,6 +209,9 @@ private fun StudioDashboard(
     dspSettings: AudioDspSettings,
     playbackCaptureStatus: String,
     playbackCaptureActive: Boolean,
+    microphoneGain: Float,
+    musicGain: Float,
+    onMixerGainsChange: (Float, Float) -> Unit,
     onTogglePlaybackCapture: () -> Unit,
     onDspSettingsChange: (AudioDspSettings) -> Unit,
     onCheckMicrophone: () -> Unit
@@ -313,10 +338,22 @@ private fun StudioDashboard(
                     fontSize = 11.sp
                 )
                 Text(
-                    "Bản thử nghiệm hiện đo mức PCM (RMS/Peak), chưa đưa tín hiệu vào mixer hoặc ghi file.",
+                    "PCM hệ thống + microphone đang được trộn qua Oboe. Hãy dùng tai nghe để tránh hú/rít.",
                     color = StudioMuted,
                     fontSize = 10.sp
                 )
+                DspSlider(
+                    label = "MICROPHONE / MIC",
+                    value = microphoneGain,
+                    valueRange = 0f..2f,
+                    valueSuffix = "x"
+                ) { onMixerGainsChange(it, musicGain) }
+                DspSlider(
+                    label = "BACKING TRACK / NHẠC",
+                    value = musicGain,
+                    valueRange = 0f..2f,
+                    valueSuffix = "x"
+                ) { onMixerGainsChange(microphoneGain, it) }
             }
         }
 
@@ -438,7 +475,7 @@ private fun DspControlCard(
                 onSettingsChange(settings.copy(deEsserAmount = it / 100f))
             }
             Text(
-                if (settings.enabled) "DSP đang xử lý tín hiệu microphone." else "DSP đang bypass — âm thanh giữ nguyên.",
+                if (settings.enabled) "DSP đang xử lý chế độ nghe thử microphone; Oboe mixer sẽ nhận chuỗi DSP ở bước kế tiếp." else "DSP đang bypass — âm thanh giữ nguyên.",
                 color = if (settings.enabled) StudioMint else StudioMuted,
                 fontSize = 11.sp
             )
