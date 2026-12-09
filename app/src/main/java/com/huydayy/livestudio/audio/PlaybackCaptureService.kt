@@ -89,14 +89,23 @@ class PlaybackCaptureService : Service() {
                 PlaybackCaptureStatus.updateLocalTrack(false, "Thiếu URI file nhạc")
                 stopSelf()
             } else {
+                requestedMicrophoneGain = intent.getFloatExtra(EXTRA_MIC_GAIN, 1.0f).coerceIn(0f, 2f)
+                requestedMusicGain = intent.getFloatExtra(EXTRA_MUSIC_GAIN, 1.0f).coerceIn(0f, 2f)
+                requestedPitchSemitones = intent.getFloatExtra(
+                    EXTRA_PITCH_SEMITONES, 0f
+                ).coerceIn(-12f, 12f)
+                requestedDspSettings = readDspSettings(intent)
                 createNotificationChannel()
-                startForeground(
-                    NOTIFICATION_ID,
-                    buildNotification("Đang chuẩn bị phát nhạc từ thiết bị"),
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+                val notification = buildNotification("Đang chuẩn bị phát nhạc từ thiết bị")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
                         ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-                    else 0
-                )
+                    )
+                } else {
+                    startForeground(NOTIFICATION_ID, notification)
+                }
                 try {
                     startLocalTrack(trackUri)
                 } catch (error: Exception) {
