@@ -348,6 +348,7 @@ class PlaybackCaptureService : Service() {
                 } catch (error: Exception) {
                     failure = error.message ?: "lỗi ghi WAV"
                 } finally {
+                    currentMixer.setRecordingEnabled(false)
                     try { writer.close() } catch (error: Exception) {
                         if (failure == null) failure = error.message ?: "không hoàn tất được WAV"
                     }
