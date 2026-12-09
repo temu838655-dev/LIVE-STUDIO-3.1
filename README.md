@@ -48,6 +48,7 @@ Android mini vocal studio combining live voice processing, karaoke playback and 
 - Dashboard controls for microphone and backing-track gain.
 - Native master-output recording tap uses a separate SPSC ring; a dedicated Kotlin worker drains it and writes stereo PCM16 WAV at 48 kHz.
 - WAV header sizes are finalized after recording stops; file I/O and float-to-PCM conversion stay off the Oboe callback.
+- A lock-free overrun counter reports samples dropped if the bounded recording ring fills, so a recording with gaps is not silently presented as lossless.
 - Recordings are stored in the app-specific Music/LiveStudio directory (no broad storage permission required).
 
 **Capture restrictions:** Android playback capture only receives audio when the source app allows capture and its audio usage matches the capture policy. Some apps, protected content and device configurations may return silence or deny capture. This implementation does not extract YouTube streams or bypass DRM/capture policy.
