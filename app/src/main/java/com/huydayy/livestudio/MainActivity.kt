@@ -54,6 +54,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.huydayy.livestudio.audio.AudioDeviceMonitor
 import com.huydayy.livestudio.audio.AudioDspSettings
 import com.huydayy.livestudio.audio.AudioDspPresets
@@ -110,6 +112,7 @@ class MainActivity : ComponentActivity() {
             }
             val playlistStore = remember { PlaylistStore(applicationContext) }
             var playlistLoaded by remember { mutableStateOf(false) }
+            var unavailableTrackUris by remember { mutableStateOf<Set<String>>(emptySet()) }
 
             // Load the saved ordered playlist once. Do not overwrite state restored
             // by Android's Activity saved-state mechanism.
@@ -121,6 +124,20 @@ class MainActivity : ComponentActivity() {
                     selectedTrackSizeStrings = savedTracks.map { it.sizeBytes?.toString().orEmpty() }
                 }
                 playlistLoaded = true
+            }
+
+            // Re-check document grants and provider availability off the main thread.
+            // Keep unavailable entries visible so users can replace them deliberately.
+            LaunchedEffect(selectedTrackUriStrings) {
+                unavailableTrackUris = withContext(Dispatchers.IO) {
+                    selectedTrackUriStrings.filterNot { rawUri ->
+                        try {
+                            contentResolver.openFileDescriptor(Uri.parse(rawUri), "r")?.use { true } ?: false
+                        } catch (_: Exception) {
+                            false
+                        }
+                    }.toSet()
+                }
             }
 
             // Persist only after initial load, avoiding an empty startup write
@@ -269,6 +286,7 @@ class MainActivity : ComponentActivity() {
                         selectedTrackSize = selectedTrackSizes.getOrNull(PlaybackCaptureStatus.localTrackIndex),
                         queuedTrackNames = selectedTrackNames,
                         currentTrackIndex = PlaybackCaptureStatus.localTrackIndex,
+                        unavailableTrackCount = unavailableTrackUris.size,
                         canEditPlaylist = !PlaybackCaptureStatus.localTrackActive,
                         onRemoveTrack = { index ->
                             if (!PlaybackCaptureStatus.localTrackActive && index in selectedTrackUriStrings.indices) {
@@ -499,6 +517,7 @@ private fun StudioDashboard(
     selectedTrackSize: Long?,
     queuedTrackNames: List<String>,
     currentTrackIndex: Int,
+    unavailableTrackCount: Int,
     canEditPlaylist: Boolean,
     onRemoveTrack: (Int) -> Unit,
     onMoveTrack: (Int, Int) -> Unit,
@@ -604,6 +623,7 @@ private fun StudioDashboard(
             trackSize = selectedTrackSize,
             queuedTrackNames = queuedTrackNames,
             currentTrackIndex = currentTrackIndex,
+            unavailableTrackCount = unavailableTrackCount,
             canEditPlaylist = canEditPlaylist,
             onRemoveTrack = onRemoveTrack,
             onMoveTrack = onMoveTrack,
@@ -615,7 +635,7 @@ private fun StudioDashboard(
             positionMs = localTrackPositionMs,
             durationMs = localTrackDurationMs,
             onSeek = onSeekLocalTrack,
-            canPlay = selectedTrackName != null && (!playbackCaptureActive || localTrackActive),
+            canPlay = selectedTrackName != null && unavailableTrackCount == 0 && (!playbackCaptureActive || localTrackActive),
             onChoose = onChooseTrack,
             onPlay = onPlayLocalTrack,
             onPauseResume = onPauseResumeLocalTrack
@@ -1085,6 +1105,7 @@ private fun LocalTrackPickerCard(
     trackSize: Long?,
     queuedTrackNames: List<String>,
     currentTrackIndex: Int,
+    unavailableTrackCount: Int,
     canEditPlaylist: Boolean,
     onRemoveTrack: (Int) -> Unit,
     onMoveTrack: (Int, Int) -> Unit,
@@ -1117,6 +1138,13 @@ private fun LocalTrackPickerCard(
         ) {
             Text("KARAOKE • NHẠC TỪ ĐIỆN THOẠI", color = StudioMint, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Text(trackName ?: "Chưa chọn bài hát", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            if (unavailableTrackCount > 0) {
+                Text(
+                    "$unavailableTrackCount file không còn truy cập được. Hãy chọn lại playlist trước khi phát.",
+                    color = Color(0xFFFFB86B),
+                    fontSize = 10.sp
+                )
+            }
             if (queuedTrackNames.isNotEmpty()) {
                 val upcomingTracks = queuedTrackNames.drop(currentTrackIndex + 1)
                 Text("PLAYLIST • ${queuedTrackNames.size} BÀI • ${(currentTrackIndex + 1).coerceAtMost(queuedTrackNames.size)}/${queuedTrackNames.size}", color = StudioMint, fontSize = 10.sp, fontWeight = FontWeight.Bold)
