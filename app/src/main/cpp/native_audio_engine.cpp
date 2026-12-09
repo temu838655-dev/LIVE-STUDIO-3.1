@@ -88,6 +88,7 @@ public:
 
         microphoneRing_.reset();
         playbackRing_.reset();
+        resetDspState();
 
         oboe::AudioStreamBuilder inputBuilder;
         inputBuilder.setDirection(oboe::Direction::Input)
@@ -168,7 +169,7 @@ public:
         const uint32_t echoDelaySamples = static_cast<uint32_t>(
             dspEchoDelaySamples_.load(std::memory_order_relaxed)
         );
-        if (dspEnabled && !dspWasEnabled_) resetDspState();
+        if (dspEnabled && !dspWasEnabled_) resetDspEnvelopeState();
         dspWasEnabled_ = dspEnabled;
         uint64_t processed = 0;
         const uint64_t totalFrames = static_cast<uint64_t>(numFrames);
@@ -254,12 +255,22 @@ private:
         sibilanceDetector_ = 0.0f;
         gateGain_ = 1.0f;
         compressorGain_ = 1.0f;
+        resetDspEnvelopeState();
         echoDelay_.fill(0.0f);
         reverbDelayA_.fill(0.0f);
         reverbDelayB_.fill(0.0f);
         reverbDelayC_.fill(0.0f);
         echoWriteIndex_ = 0;
         reverbWriteIndex_ = 0;
+    }
+
+    void resetDspEnvelopeState() noexcept {
+        lowState_ = 0.0f;
+        lowMidState_ = 0.0f;
+        detector_ = 0.0f;
+        sibilanceDetector_ = 0.0f;
+        gateGain_ = 1.0f;
+        compressorGain_ = 1.0f;
     }
 
     float processMicrophoneSample(
@@ -325,7 +336,7 @@ private:
         reverbDelayA_[reverbWriteIndex_ % kReverbDelayA] = sample + roomA * 0.68f;
         reverbDelayB_[reverbWriteIndex_ % kReverbDelayB] = sample + roomB * 0.61f;
         reverbDelayC_[reverbWriteIndex_ % kReverbDelayC] = sample + roomC * 0.56f;
-        reverbWriteIndex_ = (reverbWriteIndex_ + 1u) % kReverbDelayA;
+        ++reverbWriteIndex_;
 
         const float wet = sample + delayed * echoMix +
             ((roomA + roomB + roomC) / 3.0f) * reverbMix;
