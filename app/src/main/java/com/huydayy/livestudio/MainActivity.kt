@@ -27,6 +27,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.DisposableEffect
@@ -42,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.huydayy.livestudio.audio.AudioDeviceMonitor
+import com.huydayy.livestudio.audio.AudioDspSettings
 import com.huydayy.livestudio.audio.AudioMonitorEngine
 import com.huydayy.livestudio.audio.StudioAudioDevice
 
@@ -60,6 +63,7 @@ class MainActivity : ComponentActivity() {
             val monitorEngine = remember { AudioMonitorEngine(this@MainActivity) }
             var monitorStatus by remember { mutableStateOf("Chưa bật nghe thử") }
             var monitorActive by remember { mutableStateOf(false) }
+            var dspSettings by remember { mutableStateOf(AudioDspSettings()) }
             var devices by remember { mutableStateOf(deviceMonitor.readDevices()) }
             var microphonePermission by remember {
                 mutableStateOf(
@@ -105,6 +109,11 @@ class MainActivity : ComponentActivity() {
                         microphonePermission = microphonePermission,
                         monitorStatus = monitorStatus,
                         monitorActive = monitorActive,
+                        dspSettings = dspSettings,
+                        onDspSettingsChange = { settings ->
+                            dspSettings = settings
+                            monitorEngine.updateDspSettings(settings)
+                        },
                         onCheckMicrophone = {
                             if (!microphonePermission) {
                                 permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -132,6 +141,8 @@ private fun StudioDashboard(
     microphonePermission: Boolean,
     monitorStatus: String,
     monitorActive: Boolean,
+    dspSettings: AudioDspSettings,
+    onDspSettingsChange: (AudioDspSettings) -> Unit,
     onCheckMicrophone: () -> Unit
 ) {
     val inputs = devices.filter { it.isInput }
@@ -211,6 +222,11 @@ private fun StudioDashboard(
             }
         }
 
+        DspControlCard(
+            settings = dspSettings,
+            onSettingsChange = onDspSettingsChange
+        )
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -233,6 +249,74 @@ private fun StudioDashboard(
             fontSize = 10.sp,
             letterSpacing = 1.sp,
             modifier = Modifier.align(Alignment.CenterHorizontally)
+        )
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun DspControlCard(
+    settings: AudioDspSettings,
+    onSettingsChange: (AudioDspSettings) -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = StudioSurface)
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("VOCAL DSP", color = StudioMint, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("EQ 3 dải • Gate • Compressor • De-esser", color = StudioMuted, fontSize = 11.sp)
+                }
+                Switch(
+                    checked = settings.enabled,
+                    onCheckedChange = { onSettingsChange(settings.copy(enabled = it)) }
+                )
+            }
+            DspSlider("LOW / BASS", settings.lowGainDb) {
+                onSettingsChange(settings.copy(lowGainDb = it))
+            }
+            DspSlider("MID / VOICE", settings.midGainDb) {
+                onSettingsChange(settings.copy(midGainDb = it))
+            }
+            DspSlider("HIGH / AIR", settings.highGainDb) {
+                onSettingsChange(settings.copy(highGainDb = it))
+            }
+            Text(
+                if (settings.enabled) "DSP đang xử lý tín hiệu microphone." else "DSP đang bypass — âm thanh giữ nguyên.",
+                color = if (settings.enabled) StudioMint else StudioMuted,
+                fontSize = 11.sp
+            )
+        }
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun DspSlider(
+    label: String,
+    value: Float,
+    onValueChange: (Float) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Text("${value.toInt()} dB", color = StudioMint, fontSize = 11.sp)
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = -12f..12f
         )
     }
 }
