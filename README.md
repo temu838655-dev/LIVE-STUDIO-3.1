@@ -50,10 +50,11 @@ Android mini vocal studio combining live voice processing, karaoke playback and 
 - WAV header sizes are finalized after recording stops; file I/O and float-to-PCM conversion stay off the Oboe callback.
 - A lock-free overrun counter reports samples dropped if the bounded recording ring fills, so a recording with gaps is not silently presented as lossless.
 - Recordings are stored in the app-specific Music/LiveStudio directory (no broad storage permission required).
+- The dashboard includes a recent WAV library with refresh, in-app playback and Android share-sheet export through a scoped FileProvider URI; the app does not expose raw file:// paths to other apps.
 
 **Capture restrictions:** Android playback capture only receives audio when the source app allows capture and its audio usage matches the capture policy. Some apps, protected content and device configurations may return silence or deny capture. This implementation does not extract YouTube streams or bypass DRM/capture policy.
 
-**Important:** The Oboe mixer is an initial routing/mixing foundation, not a finished production audio engine. EQ, gate, compressor, de-esser, echo and reverb are applied to the microphone path in the Oboe callback. The first WAV master recorder is implemented, but still requires device-level listening, long-session and file-integrity tests. Independent pitch/time processing, AAC export, project persistence and end-to-end latency measurement remain incomplete. It does not replace the microphone input of YouTube, TikTok or arbitrary third-party apps.
+**Important:** The Oboe mixer is an initial routing/mixing foundation, not a finished production audio engine. EQ, gate, compressor, de-esser, echo and reverb are applied to the microphone path in the Oboe callback. WAV master recording, recent-file listing, local playback and share-sheet export are implemented, but still require device-level listening, long-session and file-integrity tests. Independent pitch/time processing, AAC export, project persistence and end-to-end latency measurement remain incomplete. It does not replace the microphone input of YouTube, TikTok or arbitrary third-party apps.
 
 ## Technical baseline
 
