@@ -198,6 +198,7 @@ class MainActivity : ComponentActivity() {
                         playbackCaptureStatus = PlaybackCaptureStatus.message,
                         playbackCaptureActive = PlaybackCaptureStatus.active,
                         localTrackActive = PlaybackCaptureStatus.localTrackActive,
+                        localTrackPaused = PlaybackCaptureStatus.localTrackPaused,
                         recordingStatus = PlaybackCaptureStatus.recordingMessage,
                         recordingActive = PlaybackCaptureStatus.recordingActive,
                         recordings = recordings,
@@ -205,6 +206,13 @@ class MainActivity : ComponentActivity() {
                         selectedTrackName = selectedTrackName,
                         selectedTrackSize = selectedTrackSize,
                         onChooseTrack = { localTrackPicker.launch(arrayOf("audio/*")) },
+                        onPauseResumeLocalTrack = {
+                            if (PlaybackCaptureStatus.localTrackPaused) {
+                                PlaybackCaptureService.resumeLocalTrack(this@MainActivity)
+                            } else if (PlaybackCaptureStatus.localTrackActive) {
+                                PlaybackCaptureService.pauseLocalTrack(this@MainActivity)
+                            }
+                        },
                         onPlayLocalTrack = {
                             if (PlaybackCaptureStatus.localTrackActive) {
                                 PlaybackCaptureService.stop(this@MainActivity)
@@ -396,6 +404,7 @@ private fun StudioDashboard(
     playbackCaptureStatus: String,
     playbackCaptureActive: Boolean,
     localTrackActive: Boolean,
+    localTrackPaused: Boolean,
     recordingStatus: String,
     recordingActive: Boolean,
     recordings: List<File>,
@@ -404,6 +413,7 @@ private fun StudioDashboard(
     selectedTrackSize: Long?,
     onChooseTrack: () -> Unit,
     onPlayLocalTrack: () -> Unit,
+    onPauseResumeLocalTrack: () -> Unit,
     onRefreshRecordings: () -> Unit,
     onPlayRecording: (File) -> Unit,
     onStopRecordingPlayback: () -> Unit,
@@ -499,9 +509,11 @@ private fun StudioDashboard(
             trackName = selectedTrackName,
             trackSize = selectedTrackSize,
             isPlaying = localTrackActive,
+            isPaused = localTrackPaused,
             canPlay = selectedTrackName != null && (!playbackCaptureActive || localTrackActive),
             onChoose = onChooseTrack,
-            onPlay = onPlayLocalTrack
+            onPlay = onPlayLocalTrack,
+            onPauseResume = onPauseResumeLocalTrack
         )
 
         DspControlCard(
@@ -960,9 +972,11 @@ private fun LocalTrackPickerCard(
     trackName: String?,
     trackSize: Long?,
     isPlaying: Boolean,
+    isPaused: Boolean,
     canPlay: Boolean,
     onChoose: () -> Unit,
-    onPlay: () -> Unit
+    onPlay: () -> Unit,
+    onPauseResume: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1007,8 +1021,19 @@ private fun LocalTrackPickerCard(
                     fontWeight = FontWeight.Bold
                 )
             }
+            OutlinedButton(
+                onClick = onPauseResume,
+                enabled = isPlaying,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Text(
+                    if (isPaused) "TIẾP TỤC PHÁT" else "TẠM DỪNG NHẠC",
+                    fontWeight = FontWeight.Bold
+                )
+            }
             Text(
-                "File được giải mã bằng MediaCodec, chuyển thành PCM stereo 48 kHz rồi đưa vào Oboe. Pitch chỉ tác động nhạc nền; microphone đi vào mixer riêng. Dùng tai nghe để hạn chế hú/rít.",
+                "File được giải mã bằng MediaCodec, chuyển thành PCM stereo 48 kHz rồi đưa vào Oboe. Khi tạm dừng, nhạc được mute và decoder chờ; microphone vẫn hoạt động. Dùng tai nghe để hạn chế hú/rít.",
                 color = StudioMuted,
                 fontSize = 10.sp
             )
