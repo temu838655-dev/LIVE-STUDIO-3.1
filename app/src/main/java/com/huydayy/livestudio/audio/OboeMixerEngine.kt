@@ -63,6 +63,11 @@ class OboeMixerEngine : AutoCloseable {
     }
 
     @Synchronized
+    fun flushPlaybackQueue() {
+        if (handle != 0L) nativeFlushPlaybackQueue(handle)
+    }
+
+    @Synchronized
     fun pushPlaybackPcm16(interleavedStereo: ShortArray, sampleCount: Int = interleavedStereo.size): Int {
         if (handle == 0L || sampleCount <= 0) return 0
         return nativePushPlaybackPcm16(handle, interleavedStereo, sampleCount)
@@ -102,6 +107,7 @@ class OboeMixerEngine : AutoCloseable {
         destination: FloatArray,
         maxSamples: Int
     ): Int
+    private external fun nativeFlushPlaybackQueue(handle: Long)
     private external fun nativePushPlaybackPcm16(
         handle: Long,
         pcm: ShortArray,
