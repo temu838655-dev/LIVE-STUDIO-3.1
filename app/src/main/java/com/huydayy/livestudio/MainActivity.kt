@@ -43,6 +43,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -88,9 +89,9 @@ class MainActivity : ComponentActivity() {
             var microphoneGain by remember { mutableStateOf(1.0f) }
             var musicGain by remember { mutableStateOf(1.0f) }
             var pitchSemitones by remember { mutableStateOf(0f) }
-            var selectedTrackUri by remember { mutableStateOf<Uri?>(null) }
-            var selectedTrackName by remember { mutableStateOf<String?>(null) }
-            var selectedTrackSize by remember { mutableStateOf<Long?>(null) }
+            var selectedTrackUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+            var selectedTrackName by rememberSaveable { mutableStateOf<String?>(null) }
+            var selectedTrackSize by rememberSaveable { mutableStateOf<Long?>(null) }
             var recordings by remember { mutableStateOf(listStudioRecordings()) }
             var playingRecordingName by remember { mutableStateOf<String?>(null) }
             var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
