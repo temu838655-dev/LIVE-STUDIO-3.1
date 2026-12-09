@@ -108,6 +108,41 @@ class MainActivity : ComponentActivity() {
             val selectedTrackSizes = remember(selectedTrackSizeStrings) {
                 selectedTrackSizeStrings.map { value -> value.toLongOrNull() }
             }
+            val playlistStore = remember { PlaylistStore(applicationContext) }
+            var playlistLoaded by remember { mutableStateOf(false) }
+
+            // Load the saved ordered playlist once. Do not overwrite state restored
+            // by Android's Activity saved-state mechanism.
+            LaunchedEffect(playlistStore) {
+                val savedTracks = playlistStore.load()
+                if (selectedTrackUriStrings.isEmpty() && savedTracks.isNotEmpty()) {
+                    selectedTrackUriStrings = savedTracks.map { it.uri }
+                    selectedTrackNames = savedTracks.map { it.name }
+                    selectedTrackSizeStrings = savedTracks.map { it.sizeBytes?.toString().orEmpty() }
+                }
+                playlistLoaded = true
+            }
+
+            // Persist only after initial load, avoiding an empty startup write
+            // racing with restoration of the previously saved playlist.
+            LaunchedEffect(
+                playlistLoaded,
+                selectedTrackUriStrings,
+                selectedTrackNames,
+                selectedTrackSizeStrings
+            ) {
+                if (playlistLoaded) {
+                    val savedTracks = selectedTrackUriStrings.mapIndexed { index, uri ->
+                        SavedPlaylistTrack(
+                            uri = uri,
+                            name = selectedTrackNames.getOrNull(index) ?: "Bản nhạc",
+                            sizeBytes = selectedTrackSizeStrings.getOrNull(index)
+                                ?.toLongOrNull()
+                        )
+                    }
+                    playlistStore.save(savedTracks)
+                }
+            }
             var recordings by remember { mutableStateOf(listStudioRecordings()) }
             var playingRecordingName by remember { mutableStateOf<String?>(null) }
             var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
