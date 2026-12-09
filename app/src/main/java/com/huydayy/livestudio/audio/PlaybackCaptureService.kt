@@ -190,17 +190,28 @@ class PlaybackCaptureService : Service() {
                         samples, 0, samples.size, AudioRecord.READ_BLOCKING
                     )
                     if (count > 0) {
-                        val accepted = mixer?.pushPlaybackPcm16(samples, count) ?: 0
+                        // Keep interleaved stereo frames aligned; discard a possible
+                        // incomplete trailing channel sample rather than shifting L/R.
+                        val stereoSampleCount = count - (count % CHANNELS)
+                        val accepted = if (stereoSampleCount > 0) {
+                            mixer?.pushPlaybackPcm16(samples, stereoSampleCount) ?: 0
+                        } else {
+                            0
+                        }
                         droppedSamples += (count - accepted).coerceAtLeast(0)
                         var sumSquares = 0.0
                         var peak = 0
-                        for (index in 0 until count) {
+                        for (index in 0 until stereoSampleCount) {
                             val sample = samples[index].toInt()
                             val magnitude = kotlin.math.abs(sample)
                             if (magnitude > peak) peak = magnitude
                             sumSquares += sample.toDouble() * sample.toDouble()
                         }
-                        val rms = sqrt(sumSquares / count) / 32768.0
+                        val rms = if (stereoSampleCount > 0) {
+                            sqrt(sumSquares / stereoSampleCount) / 32768.0
+                        } else {
+                            0.0
+                        }
                         val now = android.os.SystemClock.elapsedRealtime()
                         if (now - lastReport >= REPORT_INTERVAL_MS) {
                             val dbfs = if (rms > 0.000001) {
@@ -271,8 +282,13 @@ class PlaybackCaptureService : Service() {
     }
 
     override fun onDestroy() {
-        // Preserve a more useful permission/capture error reported before stopSelf().
+        // Preserve an already-reported failure, but never leave the UI showing
+        // an active capture after Android destroys this foreground service.
+        val wasActive = PlaybackCaptureStatus.active
         stopCapture(updateStatus = false)
+        if (wasActive) {
+            PlaybackCaptureStatus.update(false, "Playback capture service đã kết thúc")
+        }
         super.onDestroy()
     }
 
