@@ -42,16 +42,24 @@ object PlaybackCaptureStatus {
         private set
     var localTrackActive by mutableStateOf(false)
         private set
+    var localTrackPaused by mutableStateOf(false)
+        private set
 
     internal fun update(activeNow: Boolean, text: String) {
         active = activeNow
         localTrackActive = false
+        localTrackPaused = false
         message = text
     }
 
-    internal fun updateLocalTrack(activeNow: Boolean, text: String) {
+    internal fun updateLocalTrack(
+        activeNow: Boolean,
+        text: String,
+        pausedNow: Boolean = false
+    ) {
         active = activeNow
         localTrackActive = activeNow
+        localTrackPaused = activeNow && pausedNow
         message = text
     }
 
@@ -69,6 +77,7 @@ class PlaybackCaptureService : Service() {
     @Volatile private var projection: MediaProjection? = null
     @Volatile private var mixer: OboeMixerEngine? = null
     @Volatile private var recordingRequested = false
+    @Volatile private var localTrackPaused = false
     @Volatile private var recordingWorker: Thread? = null
     private var requestedMicrophoneGain = 1.0f
     private var requestedMusicGain = 1.0f
@@ -128,6 +137,26 @@ class PlaybackCaptureService : Service() {
             }
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_LOCAL_TRACK_PAUSE) {
+            if (running && PlaybackCaptureStatus.localTrackActive) {
+                localTrackPaused = true
+                mixer?.setGains(requestedMicrophoneGain, 0f)
+                PlaybackCaptureStatus.updateLocalTrack(
+                    true, "Đã tạm dừng nhạc nền • microphone vẫn hoạt động", pausedNow = true
+                )
+            }
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_LOCAL_TRACK_RESUME) {
+            if (running && PlaybackCaptureStatus.localTrackActive) {
+                localTrackPaused = false
+                mixer?.setGains(requestedMicrophoneGain, requestedMusicGain)
+                PlaybackCaptureStatus.updateLocalTrack(
+                    true, "Đang phát file nhạc qua Oboe • PCM 48 kHz"
+                )
+            }
+            return START_NOT_STICKY
+        }
         if (intent?.action == ACTION_RECORD_START) {
             startWavRecording()
             return START_NOT_STICKY
@@ -141,7 +170,10 @@ class PlaybackCaptureService : Service() {
             val musicGain = intent.getFloatExtra(EXTRA_MUSIC_GAIN, requestedMusicGain)
             requestedMicrophoneGain = microphoneGain.coerceIn(0f, 2f)
             requestedMusicGain = musicGain.coerceIn(0f, 2f)
-            mixer?.setGains(requestedMicrophoneGain, requestedMusicGain)
+            mixer?.setGains(
+                requestedMicrophoneGain,
+                if (localTrackPaused) 0f else requestedMusicGain
+            )
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_SET_PITCH) {
@@ -232,6 +264,7 @@ class PlaybackCaptureService : Service() {
         nativeMixer.setPitchSemitones(requestedPitchSemitones)
         nativeMixer.setDspSettings(requestedDspSettings)
         mixer = nativeMixer
+        localTrackPaused = false
         running = true
         PlaybackCaptureStatus.updateLocalTrack(true, "Đang phát file nhạc qua Oboe • PCM 48 kHz")
 
@@ -250,7 +283,15 @@ class PlaybackCaptureService : Service() {
                         hasDecoderFormat = true
                     },
                     onPcm = { pcm, format ->
-                        if (running) {
+                        while (running && localTrackPaused) {
+                            try {
+                                Thread.sleep(10)
+                            } catch (_: InterruptedException) {
+                                Thread.currentThread().interrupt()
+                                break
+                            }
+                        }
+                        if (running && !localTrackPaused) {
                             val converted = resampler.convert(
                                 pcm, format.sampleRate, format.channelCount
                             )
@@ -271,6 +312,8 @@ class PlaybackCaptureService : Service() {
                 }
             } finally {
                 running = false
+                localTrackPaused = false
+                PlaybackCaptureStatus.updateLocalTrack(false, PlaybackCaptureStatus.message)
                 stopWavRecording()
                 worker = null
                 stopSelf()
@@ -445,6 +488,7 @@ class PlaybackCaptureService : Service() {
     ) {
         stopWavRecording()
         running = false
+        localTrackPaused = false
         try { recorder?.stop() } catch (_: Exception) { }
         val captureThread = worker
         if (captureThread != null && captureThread !== Thread.currentThread()) {
@@ -595,6 +639,8 @@ class PlaybackCaptureService : Service() {
         private const val NOTIFICATION_ID = 3102
         private const val ACTION_START = "com.huydayy.livestudio.CAPTURE_START"
         private const val ACTION_LOCAL_TRACK_START = "com.huydayy.livestudio.LOCAL_TRACK_START"
+        private const val ACTION_LOCAL_TRACK_PAUSE = "com.huydayy.livestudio.LOCAL_TRACK_PAUSE"
+        private const val ACTION_LOCAL_TRACK_RESUME = "com.huydayy.livestudio.LOCAL_TRACK_RESUME"
         private const val EXTRA_LOCAL_TRACK_URI = "local_track_uri"
         private const val ACTION_STOP = "com.huydayy.livestudio.CAPTURE_STOP"
         private const val ACTION_SET_GAINS = "com.huydayy.livestudio.CAPTURE_SET_GAINS"
@@ -688,6 +734,20 @@ class PlaybackCaptureService : Service() {
                 .putExtra(EXTRA_PITCH_SEMITONES, pitchSemitones.coerceIn(-12f, 12f))
             putDspSettings(intent, dspSettings)
             ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun pauseLocalTrack(context: Context) {
+            context.startService(
+                Intent(context, PlaybackCaptureService::class.java)
+                    .setAction(ACTION_LOCAL_TRACK_PAUSE)
+            )
+        }
+
+        fun resumeLocalTrack(context: Context) {
+            context.startService(
+                Intent(context, PlaybackCaptureService::class.java)
+                    .setAction(ACTION_LOCAL_TRACK_RESUME)
+            )
         }
 
         fun setMixerGains(context: Context, microphoneGain: Float, musicGain: Float) {
