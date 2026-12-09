@@ -28,8 +28,8 @@ import kotlin.math.sqrt
  * Diagnostic stage of system playback capture.
  *
  * Captures only usages allowed by Android and the source application.
- * This prototype measures incoming PCM; it deliberately does not bypass
- * source capture policies or persist captured third-party audio.
+ * The user may explicitly record the post-mix master to an app-specific WAV file;
+ * this does not bypass source capture policies or protected-content restrictions.
  */
 object PlaybackCaptureStatus {
     var message by mutableStateOf("Chưa bật thu âm thanh hệ thống")
@@ -313,7 +313,7 @@ class PlaybackCaptureService : Service() {
         val directory = getExternalFilesDir(android.os.Environment.DIRECTORY_MUSIC)
             ?: java.io.File(filesDir, "Music")
         val stamp = java.text.SimpleDateFormat(
-            "yyyyMMdd_HHmmss", java.util.Locale.US
+            "yyyyMMdd_HHmmss_SSS", java.util.Locale.US
         ).format(java.util.Date())
         val file = java.io.File(directory, "LiveStudio/LiveStudio_$stamp.wav")
 
