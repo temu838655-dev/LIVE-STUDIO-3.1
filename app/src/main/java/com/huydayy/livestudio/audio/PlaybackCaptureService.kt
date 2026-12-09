@@ -25,7 +25,7 @@ import androidx.compose.runtime.setValue
 import kotlin.math.sqrt
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.ConcurrentLinkedDeque
 
 /**
  * Diagnostic stage of system playback capture.
@@ -53,6 +53,12 @@ object PlaybackCaptureStatus {
         private set
     var localTrackIndex by mutableStateOf(0)
         private set
+    var canPlayPreviousTrack by mutableStateOf(false)
+        private set
+
+    internal fun updatePreviousAvailability(available: Boolean) {
+        canPlayPreviousTrack = available
+    }
 
     internal fun updateTrackIndex(index: Int) {
         localTrackIndex = index.coerceAtLeast(0)
@@ -105,7 +111,9 @@ class PlaybackCaptureService : Service() {
     @Volatile private var localTrackPaused = false
     private val pendingSeekPositionMs = AtomicReference<Long?>(null)
     private val pendingNextTrack = AtomicBoolean(false)
-    private val localTrackQueue = ConcurrentLinkedQueue<String>()
+    private val pendingPreviousTrack = AtomicBoolean(false)
+    private val localTrackQueue = ConcurrentLinkedDeque<String>()
+    private val playedTrackHistory = ConcurrentLinkedDeque<String>()
     @Volatile private var recordingWorker: Thread? = null
     private var requestedMicrophoneGain = 1.0f
     private var requestedMusicGain = 1.0f
@@ -179,6 +187,12 @@ class PlaybackCaptureService : Service() {
         if (intent?.action == ACTION_LOCAL_TRACK_NEXT) {
             if (running && PlaybackCaptureStatus.localTrackActive && localTrackQueue.isNotEmpty()) {
                 pendingNextTrack.set(true)
+            }
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_LOCAL_TRACK_PREVIOUS) {
+            if (running && PlaybackCaptureStatus.localTrackActive && playedTrackHistory.isNotEmpty()) {
+                pendingPreviousTrack.set(true)
             }
             return START_NOT_STICKY
         }
@@ -313,8 +327,11 @@ class PlaybackCaptureService : Service() {
         localTrackPaused = false
         pendingSeekPositionMs.set(null)
         pendingNextTrack.set(false)
+        pendingPreviousTrack.set(false)
         localTrackQueue.clear()
-        queuedUris.forEach { localTrackQueue.offer(it) }
+        playedTrackHistory.clear()
+        queuedUris.forEach { localTrackQueue.offerLast(it) }
+        PlaybackCaptureStatus.updatePreviousAvailability(false)
         PlaybackCaptureStatus.resetTrackProgress()
         PlaybackCaptureStatus.updateTrackIndex(0)
         running = true
@@ -330,7 +347,7 @@ class PlaybackCaptureService : Service() {
                     var decoderFailure: Exception? = null
                     try {
                         MediaCodecTrackDecoder(this, currentUri).decode(
-                            shouldContinue = { running && !pendingNextTrack.get() },
+                            shouldContinue = { running && !pendingNextTrack.get() && !pendingPreviousTrack.get() },
                             onFormat = {
                                 if (hasDecoderFormat && running && !pendingNextTrack.get()) {
                                     pushLocalTrackSamples(nativeMixer, resampler.flush())
@@ -342,7 +359,7 @@ class PlaybackCaptureService : Service() {
                                 while (
                                     running && localTrackPaused &&
                                     pendingSeekPositionMs.get() == null &&
-                                    !pendingNextTrack.get()
+                                    !pendingNextTrack.get() && !pendingPreviousTrack.get()
                                 ) {
                                     try {
                                         Thread.sleep(10)
@@ -351,7 +368,7 @@ class PlaybackCaptureService : Service() {
                                         break
                                     }
                                 }
-                                if (running && !localTrackPaused && !pendingNextTrack.get()) {
+                                if (running && !localTrackPaused && !pendingNextTrack.get() && !pendingPreviousTrack.get()) {
                                     val converted = resampler.convert(
                                         pcm, format.sampleRate, format.channelCount
                                     )
@@ -359,7 +376,7 @@ class PlaybackCaptureService : Service() {
                                 }
                             },
                             onProgress = { positionMs, durationMs ->
-                                if (running && !pendingNextTrack.get()) {
+                                if (running && !pendingNextTrack.get() && !pendingPreviousTrack.get()) {
                                     PlaybackCaptureStatus.updateTrackProgress(positionMs, durationMs)
                                 }
                             },
@@ -378,13 +395,26 @@ class PlaybackCaptureService : Service() {
 
                     if (!running) break
                     val skipRequested = pendingNextTrack.getAndSet(false)
-                    val nextUri = localTrackQueue.poll()?.let(android.net.Uri::parse)
+                    val previousRequested = pendingPreviousTrack.getAndSet(false)
+                    val currentString = currentUri.toString()
+                    val previousString = if (previousRequested) playedTrackHistory.pollLast() else null
+                    val nextUri = if (previousString != null) {
+                        localTrackQueue.addFirst(currentString)
+                        android.net.Uri.parse(previousString)
+                    } else {
+                        localTrackQueue.pollFirst()?.let(android.net.Uri::parse)
+                    }
                     if (decoderFailure != null && nextUri == null) {
                         throw decoderFailure
                     }
                     if (nextUri != null) {
-                        val nextTrackIndex = PlaybackCaptureStatus.localTrackIndex + 1
-                        if (skipRequested || decoderFailure != null) {
+                        if (!previousRequested) {
+                            playedTrackHistory.addLast(currentString)
+                            while (playedTrackHistory.size > 50) playedTrackHistory.pollFirst()
+                        }
+                        PlaybackCaptureStatus.updatePreviousAvailability(playedTrackHistory.isNotEmpty())
+                        val nextTrackIndex = (PlaybackCaptureStatus.localTrackIndex + if (previousRequested) -1 else 1).coerceAtLeast(0)
+                        if (skipRequested || previousRequested || decoderFailure != null) {
                             nativeMixer.flushPlaybackQueue()
                         } else {
                             pushLocalTrackSamples(nativeMixer, resampler.flush())
@@ -398,6 +428,7 @@ class PlaybackCaptureService : Service() {
                             when {
                                 localTrackPaused -> "Đã chuyển bài • nhạc vẫn tạm dừng"
                                 decoderFailure != null -> "Bài trước bị lỗi • đang chuyển bài tiếp theo"
+                                previousRequested -> "Đang quay lại bài trước"
                                 skipRequested -> "Đang chuyển sang bài tiếp theo"
                                 else -> "Đang tự động phát bài tiếp theo"
                             },
@@ -436,7 +467,10 @@ class PlaybackCaptureService : Service() {
                 running = false
                 localTrackPaused = false
                 pendingNextTrack.set(false)
+                pendingPreviousTrack.set(false)
                 localTrackQueue.clear()
+                playedTrackHistory.clear()
+                PlaybackCaptureStatus.updatePreviousAvailability(false)
                 PlaybackCaptureStatus.updateLocalTrack(false, PlaybackCaptureStatus.message)
                 stopWavRecording()
                 worker = null
@@ -457,7 +491,7 @@ class PlaybackCaptureService : Service() {
         var offset = 0
         while (
             offset < samples.size && running &&
-            pendingSeekPositionMs.get() == null && !pendingNextTrack.get()
+            pendingSeekPositionMs.get() == null && !pendingNextTrack.get() && !pendingPreviousTrack.get()
         ) {
             val end = (offset + 2048).coerceAtMost(samples.size)
             val chunk = samples.copyOfRange(offset, end)
@@ -773,6 +807,7 @@ class PlaybackCaptureService : Service() {
         private const val ACTION_LOCAL_TRACK_RESUME = "com.huydayy.livestudio.LOCAL_TRACK_RESUME"
         private const val ACTION_LOCAL_TRACK_SEEK = "com.huydayy.livestudio.LOCAL_TRACK_SEEK"
         private const val ACTION_LOCAL_TRACK_NEXT = "com.huydayy.livestudio.LOCAL_TRACK_NEXT"
+        private const val ACTION_LOCAL_TRACK_PREVIOUS = "com.huydayy.livestudio.LOCAL_TRACK_PREVIOUS"
         private const val EXTRA_LOCAL_TRACK_URI = "local_track_uri"
         private const val EXTRA_QUEUE_TRACK_URIS = "local_track_queue_uris"
         private const val EXTRA_SEEK_POSITION_MS = "local_track_seek_position_ms"
@@ -893,6 +928,13 @@ class PlaybackCaptureService : Service() {
             context.startService(
                 Intent(context, PlaybackCaptureService::class.java)
                     .setAction(ACTION_LOCAL_TRACK_NEXT)
+            )
+        }
+
+        fun previousLocalTrack(context: Context) {
+            context.startService(
+                Intent(context, PlaybackCaptureService::class.java)
+                    .setAction(ACTION_LOCAL_TRACK_PREVIOUS)
             )
         }
 
