@@ -51,6 +51,12 @@ object PlaybackCaptureStatus {
         private set
     var localTrackDurationMs by mutableStateOf(0L)
         private set
+    var localTrackIndex by mutableStateOf(0)
+        private set
+
+    internal fun updateTrackIndex(index: Int) {
+        localTrackIndex = index.coerceAtLeast(0)
+    }
 
     internal fun updateTrackProgress(positionMs: Long, durationMs: Long) {
         localTrackPositionMs = positionMs.coerceAtLeast(0L)
@@ -60,6 +66,7 @@ object PlaybackCaptureStatus {
     internal fun resetTrackProgress() {
         localTrackPositionMs = 0L
         localTrackDurationMs = 0L
+        localTrackIndex = 0
     }
 
     internal fun update(activeNow: Boolean, text: String) {
@@ -309,6 +316,7 @@ class PlaybackCaptureService : Service() {
         localTrackQueue.clear()
         queuedUris.forEach { localTrackQueue.offer(it) }
         PlaybackCaptureStatus.resetTrackProgress()
+        PlaybackCaptureStatus.updateTrackIndex(0)
         running = true
         PlaybackCaptureStatus.updateLocalTrack(true, "Đang phát file nhạc qua Oboe • PCM 48 kHz")
 
@@ -377,6 +385,9 @@ class PlaybackCaptureService : Service() {
                     val skipRequested = pendingNextTrack.getAndSet(false)
                     val nextUri = localTrackQueue.poll()?.let(android.net.Uri::parse)
                     if (nextUri != null) {
+                        PlaybackCaptureStatus.updateTrackIndex(
+                            PlaybackCaptureStatus.localTrackIndex + 1
+                        )
                         if (skipRequested) {
                             nativeMixer.flushPlaybackQueue()
                         } else {
