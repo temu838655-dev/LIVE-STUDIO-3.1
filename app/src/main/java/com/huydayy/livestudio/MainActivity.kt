@@ -221,6 +221,8 @@ class MainActivity : ComponentActivity() {
                         queuedTrackNames = selectedTrackNames,
                         currentTrackIndex = PlaybackCaptureStatus.localTrackIndex,
                         onNextLocalTrack = { PlaybackCaptureService.nextLocalTrack(this@MainActivity) },
+                        canPlayPreviousTrack = PlaybackCaptureStatus.canPlayPreviousTrack,
+                        onPreviousLocalTrack = { PlaybackCaptureService.previousLocalTrack(this@MainActivity) },
                         onChooseTrack = { localTrackPicker.launch(arrayOf("audio/*")) },
                         onPauseResumeLocalTrack = {
                             if (PlaybackCaptureStatus.localTrackPaused) {
@@ -434,6 +436,8 @@ private fun StudioDashboard(
     queuedTrackNames: List<String>,
     currentTrackIndex: Int,
     onNextLocalTrack: () -> Unit,
+    canPlayPreviousTrack: Boolean,
+    onPreviousLocalTrack: () -> Unit,
     onChooseTrack: () -> Unit,
     onPlayLocalTrack: () -> Unit,
     onPauseResumeLocalTrack: () -> Unit,
@@ -534,6 +538,8 @@ private fun StudioDashboard(
             queuedTrackNames = queuedTrackNames,
             currentTrackIndex = currentTrackIndex,
             onNext = onNextLocalTrack,
+            canPlayPrevious = canPlayPreviousTrack,
+            onPrevious = onPreviousLocalTrack,
             isPlaying = localTrackActive,
             isPaused = localTrackPaused,
             positionMs = localTrackPositionMs,
@@ -1010,6 +1016,8 @@ private fun LocalTrackPickerCard(
     queuedTrackNames: List<String>,
     currentTrackIndex: Int,
     onNext: () -> Unit,
+    canPlayPrevious: Boolean,
+    onPrevious: () -> Unit,
     isPlaying: Boolean,
     isPaused: Boolean,
     positionMs: Long,
@@ -1103,6 +1111,14 @@ private fun LocalTrackPickerCard(
                 )
             }
             OutlinedButton(
+                onClick = onPrevious,
+                enabled = isPlaying && canPlayPrevious,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Text("BÀI TRƯỚC", fontWeight = FontWeight.Bold)
+            }
+            OutlinedButton(
                 onClick = onNext,
                 enabled = isPlaying && currentTrackIndex < queuedTrackNames.lastIndex,
                 modifier = Modifier.fillMaxWidth(),
@@ -1122,7 +1138,7 @@ private fun LocalTrackPickerCard(
                 )
             }
             Text(
-                "Chọn nhiều file để tạo playlist. Bài tiếp theo tự phát khi hết bài; có thể bỏ qua thủ công. Mỗi bài vẫn đi qua MediaCodec, resampler và cùng Oboe mixer nên microphone không phải khởi động lại. Dùng tai nghe để hạn chế hú/rít.",
+                "Chọn nhiều file để tạo playlist. Có thể quay lại tối đa 50 bài đã phát hoặc bỏ qua bài; playlist tự chạy tiếp khi hết bài. Bộ giải mã chuyển bài trên cùng Oboe mixer nên microphone không phải khởi động lại. Dùng tai nghe để hạn chế hú/rít."
                 color = StudioMuted,
                 fontSize = 10.sp
             )
