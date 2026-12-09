@@ -40,9 +40,18 @@ object PlaybackCaptureStatus {
         private set
     var recordingActive by mutableStateOf(false)
         private set
+    var localTrackActive by mutableStateOf(false)
+        private set
 
     internal fun update(activeNow: Boolean, text: String) {
         active = activeNow
+        localTrackActive = false
+        message = text
+    }
+
+    internal fun updateLocalTrack(activeNow: Boolean, text: String) {
+        active = activeNow
+        localTrackActive = activeNow
         message = text
     }
 
@@ -72,6 +81,33 @@ class PlaybackCaptureService : Service() {
         if (intent?.action == ACTION_STOP) {
             stopCapture()
             stopSelf()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_LOCAL_TRACK_START) {
+            val trackUri = intent.getStringExtra(EXTRA_LOCAL_TRACK_URI)?.let(android.net.Uri::parse)
+            if (trackUri == null) {
+                PlaybackCaptureStatus.updateLocalTrack(false, "Thiếu URI file nhạc")
+                stopSelf()
+            } else {
+                createNotificationChannel()
+                startForeground(
+                    NOTIFICATION_ID,
+                    buildNotification("Đang chuẩn bị phát nhạc từ thiết bị"),
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                    else 0
+                )
+                try {
+                    startLocalTrack(trackUri)
+                } catch (error: Exception) {
+                    stopCapture(updateStatus = false)
+                    PlaybackCaptureStatus.updateLocalTrack(
+                        false,
+                        "Không phát được file nhạc: ${error.message ?: "lỗi không xác định"}"
+                    )
+                    stopSelf()
+                }
+            }
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_RECORD_START) {
@@ -146,6 +182,94 @@ class PlaybackCaptureService : Service() {
         }
 
         return START_NOT_STICKY
+    }
+
+    /**
+     * Decodes a user-selected local audio document on a worker thread and feeds
+     * the shared Oboe mixer. The native microphone input stream remains active,
+     * so the microphone and backing track are mixed through the same output path.
+     */
+    private fun startLocalTrack(uri: android.net.Uri) {
+        check(!running) { "Audio engine đang chạy; hãy dừng nguồn hiện tại trước" }
+        check(
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+        ) { "Cần quyền microphone để mở Oboe mixer" }
+
+        val nativeMixer = OboeMixerEngine()
+        val nativeResult = nativeMixer.start()
+        check(nativeResult == 0) {
+            nativeMixer.close()
+            "Không khởi động được Oboe mixer (mã lỗi $nativeResult)"
+        }
+        nativeMixer.setGains(requestedMicrophoneGain, requestedMusicGain)
+        nativeMixer.setPitchSemitones(requestedPitchSemitones)
+        nativeMixer.setDspSettings(requestedDspSettings)
+        mixer = nativeMixer
+        running = true
+        PlaybackCaptureStatus.updateLocalTrack(true, "Đang phát file nhạc qua Oboe • PCM 48 kHz")
+
+        worker = Thread({
+            Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+            val resampler = Pcm16StereoResampler(SAMPLE_RATE)
+            try {
+                MediaCodecTrackDecoder(this, uri).decode(
+                    shouldContinue = { running },
+                    onFormat = { resampler.reset() },
+                    onPcm = { pcm, format ->
+                        if (running) {
+                            val converted = resampler.convert(
+                                pcm, format.sampleRate, format.channelCount
+                            )
+                            pushLocalTrackSamples(nativeMixer, converted)
+                        }
+                    }
+                )
+                if (running) {
+                    pushLocalTrackSamples(nativeMixer, resampler.flush())
+                    PlaybackCaptureStatus.updateLocalTrack(false, "Đã phát hết bài hát")
+                }
+            } catch (error: Exception) {
+                if (running) {
+                    PlaybackCaptureStatus.updateLocalTrack(
+                        false,
+                        "Lỗi giải mã/phát nhạc: ${error.message ?: "không xác định"}"
+                    )
+                }
+            } finally {
+                running = false
+                stopWavRecording()
+                worker = null
+                stopSelf()
+            }
+        }, "LiveStudio-LocalTrack").apply { start() }
+    }
+
+    /**
+     * Back-pressures the decoder worker when the bounded native ring is full.
+     * This prevents fast MediaCodec decoding from overflowing and dropping the
+     * backing track; waiting never occurs on the Oboe real-time callback.
+     */
+    private fun pushLocalTrackSamples(
+        targetMixer: OboeMixerEngine,
+        samples: ShortArray
+    ) {
+        var offset = 0
+        while (offset < samples.size && running) {
+            val end = (offset + 2048).coerceAtMost(samples.size)
+            val chunk = samples.copyOfRange(offset, end)
+            val accepted = targetMixer.pushPlaybackPcm16(chunk, chunk.size)
+            if (accepted > 0) {
+                offset += accepted
+            } else {
+                try {
+                    Thread.sleep(2)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return
+                }
+            }
+        }
     }
 
     private fun startCapture(mediaProjection: MediaProjection) {
@@ -437,6 +561,8 @@ class PlaybackCaptureService : Service() {
         private const val CHANNEL_ID = "live_studio_playback_capture"
         private const val NOTIFICATION_ID = 3102
         private const val ACTION_START = "com.huydayy.livestudio.CAPTURE_START"
+        private const val ACTION_LOCAL_TRACK_START = "com.huydayy.livestudio.LOCAL_TRACK_START"
+        private const val EXTRA_LOCAL_TRACK_URI = "local_track_uri"
         private const val ACTION_STOP = "com.huydayy.livestudio.CAPTURE_STOP"
         private const val ACTION_SET_GAINS = "com.huydayy.livestudio.CAPTURE_SET_GAINS"
         private const val ACTION_SET_DSP = "com.huydayy.livestudio.CAPTURE_SET_DSP"
@@ -508,6 +634,24 @@ class PlaybackCaptureService : Service() {
                 .putExtra(EXTRA_RESULT_DATA, data)
                 .putExtra(EXTRA_MIC_GAIN, microphoneGain)
                 .putExtra(EXTRA_MUSIC_GAIN, musicGain)
+                .putExtra(EXTRA_PITCH_SEMITONES, pitchSemitones.coerceIn(-12f, 12f))
+            putDspSettings(intent, dspSettings)
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun playLocalTrack(
+            context: Context,
+            uri: android.net.Uri,
+            microphoneGain: Float = 1.0f,
+            musicGain: Float = 1.0f,
+            pitchSemitones: Float = 0f,
+            dspSettings: AudioDspSettings = AudioDspSettings()
+        ) {
+            val intent = Intent(context, PlaybackCaptureService::class.java)
+                .setAction(ACTION_LOCAL_TRACK_START)
+                .putExtra(EXTRA_LOCAL_TRACK_URI, uri.toString())
+                .putExtra(EXTRA_MIC_GAIN, microphoneGain.coerceIn(0f, 2f))
+                .putExtra(EXTRA_MUSIC_GAIN, musicGain.coerceIn(0f, 2f))
                 .putExtra(EXTRA_PITCH_SEMITONES, pitchSemitones.coerceIn(-12f, 12f))
             putDspSettings(intent, dspSettings)
             ContextCompat.startForegroundService(context, intent)
