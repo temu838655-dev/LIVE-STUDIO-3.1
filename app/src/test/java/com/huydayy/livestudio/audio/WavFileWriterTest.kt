@@ -23,8 +23,9 @@ class WavFileWriterTest {
                 assertEquals("WAVE", String(header, 8, 4, Charsets.US_ASCII))
                 assertEquals("fmt ", String(header, 12, 4, Charsets.US_ASCII))
                 assertEquals("data", String(header, 36, 4, Charsets.US_ASCII))
-                assertEquals(4, readIntLe(header, 22)) // 2 channels, 16-bit block align
+                assertEquals(2, readShortLe(header, 22)) // stereo
                 assertEquals(192000, readIntLe(header, 28)) // 48 kHz * 2 * 16-bit
+                assertEquals(4, readShortLe(header, 32)) // block align
                 assertEquals(8, readIntLe(header, 40))
                 assertEquals(52L, input.length())
                 val pcm = ByteArray(8)
@@ -51,6 +52,10 @@ class WavFileWriterTest {
             directory.deleteRecursively()
         }
     }
+
+    private fun readShortLe(bytes: ByteArray, offset: Int): Int =
+        (bytes[offset].toInt() and 0xFF) or
+            ((bytes[offset + 1].toInt() and 0xFF) shl 8)
 
     private fun readIntLe(bytes: ByteArray, offset: Int): Int =
         (bytes[offset].toInt() and 0xFF) or
