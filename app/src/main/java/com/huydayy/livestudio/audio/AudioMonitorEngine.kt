@@ -52,6 +52,10 @@ class AudioMonitorEngine(context: Context) {
     private var noiseSuppressor: NoiseSuppressor? = null
     private val dspProcessor = AudioDspProcessor(sampleRate = 48_000)
 
+    fun updateDspSettings(settings: AudioDspSettings) {
+        dspProcessor.settings = settings
+    }
+
     fun start(onState: (String) -> Unit) {
         if (running || worker?.isAlive == true) return
         stateListener = onState
