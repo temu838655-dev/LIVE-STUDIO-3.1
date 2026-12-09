@@ -1,0 +1,84 @@
+package com.huydayy.livestudio.audio
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Test
+
+class Pcm16StereoResamplerTest {
+    @Test
+    fun duplicatesMonoSamplesIntoStereoAtNativeRate() {
+        val resampler = Pcm16StereoResampler()
+        val output = resampler.convert(
+            shortArrayOf(0, 8_000, -8_000, 16_000),
+            sampleRate = 48_000,
+            channelCount = 1
+        )
+
+        assertEquals(6, output.size)
+        for (frame in 0 until output.size / 2) {
+            assertEquals(output[frame * 2], output[frame * 2 + 1])
+        }
+        assertEquals(8_000, output[2].toInt())
+        assertEquals(-8_000, output[4].toInt())
+    }
+
+    @Test
+    fun preservesStereoChannelsAndBufferBoundaryAtNativeRate() {
+        val resampler = Pcm16StereoResampler()
+        val first = resampler.convert(
+            shortArrayOf(1_000, -1_000, 2_000, -2_000),
+            sampleRate = 48_000,
+            channelCount = 2
+        )
+        val second = resampler.convert(
+            shortArrayOf(3_000, -3_000, 4_000, -4_000),
+            sampleRate = 48_000,
+            channelCount = 2
+        )
+
+        assertEquals(2, first.size)
+        assertEquals(6, second.size)
+        assertEquals(1_000, first[0].toInt())
+        assertEquals(-1_000, first[1].toInt())
+        assertEquals(2_000, second[0].toInt())
+        assertEquals(-2_000, second[1].toInt())
+    }
+
+    @Test
+    fun resamples44100HzInputToApproximately48000HzAcrossBuffers() {
+        val resampler = Pcm16StereoResampler()
+        val first = ShortArray(220 * 2) { if (it % 2 == 0) 4_000 else -4_000 }
+        val second = ShortArray(221 * 2) { if (it % 2 == 0) 4_000 else -4_000 }
+
+        val firstOutput = resampler.convert(first, 44_100, 2)
+        val secondOutput = resampler.convert(second, 44_100, 2)
+
+        val outputFrames = (firstOutput.size + secondOutput.size) / 2
+        assertEquals(479, outputFrames)
+        assertEquals(4_000, secondOutput[0].toInt())
+        assertEquals(-4_000, secondOutput[1].toInt())
+    }
+
+    @Test
+    fun resetAllowsNewDecoderFormatAfterSeekOrTrackChange() {
+        val resampler = Pcm16StereoResampler()
+        resampler.convert(shortArrayOf(1, 2, 3, 4), 48_000, 2)
+        resampler.reset()
+
+        val monoOutput = resampler.convert(shortArrayOf(7, 8, 9), 44_100, 1)
+        assertEquals(4, monoOutput.size)
+        assertEquals(monoOutput[0], monoOutput[1])
+    }
+
+    @Test
+    fun rejectsUnsupportedChannelLayoutsAndFormatChanges() {
+        val resampler = Pcm16StereoResampler()
+        assertThrows(IllegalArgumentException::class.java) {
+            resampler.convert(shortArrayOf(1, 2, 3), 48_000, 3)
+        }
+        resampler.convert(shortArrayOf(1, 2), 48_000, 2)
+        assertThrows(IllegalArgumentException::class.java) {
+            resampler.convert(shortArrayOf(1, 2), 44_100, 2)
+        }
+    }
+}
