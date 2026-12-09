@@ -52,6 +52,7 @@ class PlaybackCaptureService : Service() {
     @Volatile private var mixer: OboeMixerEngine? = null
     private var requestedMicrophoneGain = 1.0f
     private var requestedMusicGain = 1.0f
+    private var requestedDspSettings = AudioDspSettings()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -69,8 +70,14 @@ class PlaybackCaptureService : Service() {
             mixer?.setGains(requestedMicrophoneGain, requestedMusicGain)
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_SET_DSP) {
+            requestedDspSettings = readDspSettings(intent)
+            mixer?.setDspSettings(requestedDspSettings)
+            return START_NOT_STICKY
+        }
         requestedMicrophoneGain = intent?.getFloatExtra(EXTRA_MIC_GAIN, 1.0f) ?: 1.0f
         requestedMusicGain = intent?.getFloatExtra(EXTRA_MUSIC_GAIN, 1.0f) ?: 1.0f
+        requestedDspSettings = intent?.let(::readDspSettings) ?: AudioDspSettings()
 
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
         val resultData = if (Build.VERSION.SDK_INT >= 33) {
@@ -161,6 +168,7 @@ class PlaybackCaptureService : Service() {
             "Không khởi động được Oboe mixer (mã lỗi $nativeResult)"
         }
         nativeMixer.setGains(requestedMicrophoneGain, requestedMusicGain)
+        nativeMixer.setDspSettings(requestedDspSettings)
         mixer = nativeMixer
 
         projection = mediaProjection
@@ -319,6 +327,15 @@ class PlaybackCaptureService : Service() {
         private const val ACTION_START = "com.huydayy.livestudio.CAPTURE_START"
         private const val ACTION_STOP = "com.huydayy.livestudio.CAPTURE_STOP"
         private const val ACTION_SET_GAINS = "com.huydayy.livestudio.CAPTURE_SET_GAINS"
+        private const val ACTION_SET_DSP = "com.huydayy.livestudio.CAPTURE_SET_DSP"
+        private const val EXTRA_DSP_ENABLED = "mixer_dsp_enabled"
+        private const val EXTRA_DSP_LOW = "mixer_dsp_low"
+        private const val EXTRA_DSP_MID = "mixer_dsp_mid"
+        private const val EXTRA_DSP_HIGH = "mixer_dsp_high"
+        private const val EXTRA_DSP_GATE = "mixer_dsp_gate"
+        private const val EXTRA_DSP_COMPRESSOR = "mixer_dsp_compressor"
+        private const val EXTRA_DSP_RATIO = "mixer_dsp_ratio"
+        private const val EXTRA_DSP_DE_ESSER = "mixer_dsp_de_esser"
         private const val EXTRA_MIC_GAIN = "mixer_microphone_gain"
         private const val EXTRA_MUSIC_GAIN = "mixer_music_gain"
         private const val EXTRA_RESULT_CODE = "projection_result_code"
@@ -328,12 +345,35 @@ class PlaybackCaptureService : Service() {
         private const val FRAMES_PER_READ = 480
         private const val REPORT_INTERVAL_MS = 500L
 
+        private fun putDspSettings(intent: Intent, settings: AudioDspSettings) {
+            intent.putExtra(EXTRA_DSP_ENABLED, settings.enabled)
+                .putExtra(EXTRA_DSP_LOW, settings.lowGainDb)
+                .putExtra(EXTRA_DSP_MID, settings.midGainDb)
+                .putExtra(EXTRA_DSP_HIGH, settings.highGainDb)
+                .putExtra(EXTRA_DSP_GATE, settings.gateThresholdDb)
+                .putExtra(EXTRA_DSP_COMPRESSOR, settings.compressorThresholdDb)
+                .putExtra(EXTRA_DSP_RATIO, settings.compressorRatio)
+                .putExtra(EXTRA_DSP_DE_ESSER, settings.deEsserAmount)
+        }
+
+        private fun readDspSettings(intent: Intent): AudioDspSettings = AudioDspSettings(
+            enabled = intent.getBooleanExtra(EXTRA_DSP_ENABLED, false),
+            lowGainDb = intent.getFloatExtra(EXTRA_DSP_LOW, 0f),
+            midGainDb = intent.getFloatExtra(EXTRA_DSP_MID, 0f),
+            highGainDb = intent.getFloatExtra(EXTRA_DSP_HIGH, 0f),
+            gateThresholdDb = intent.getFloatExtra(EXTRA_DSP_GATE, -60f),
+            compressorThresholdDb = intent.getFloatExtra(EXTRA_DSP_COMPRESSOR, -18f),
+            compressorRatio = intent.getFloatExtra(EXTRA_DSP_RATIO, 2f),
+            deEsserAmount = intent.getFloatExtra(EXTRA_DSP_DE_ESSER, 0f)
+        )
+
         fun start(
             context: Context,
             resultCode: Int,
             data: Intent,
             microphoneGain: Float = 1.0f,
-            musicGain: Float = 1.0f
+            musicGain: Float = 1.0f,
+            dspSettings: AudioDspSettings = AudioDspSettings()
         ) {
             val intent = Intent(context, PlaybackCaptureService::class.java)
                 .setAction(ACTION_START)
@@ -341,6 +381,7 @@ class PlaybackCaptureService : Service() {
                 .putExtra(EXTRA_RESULT_DATA, data)
                 .putExtra(EXTRA_MIC_GAIN, microphoneGain)
                 .putExtra(EXTRA_MUSIC_GAIN, musicGain)
+            putDspSettings(intent, dspSettings)
             ContextCompat.startForegroundService(context, intent)
         }
 
@@ -351,6 +392,13 @@ class PlaybackCaptureService : Service() {
                     .putExtra(EXTRA_MIC_GAIN, microphoneGain.coerceIn(0f, 2f))
                     .putExtra(EXTRA_MUSIC_GAIN, musicGain.coerceIn(0f, 2f))
             )
+        }
+
+        fun setDspSettings(context: Context, settings: AudioDspSettings) {
+            val intent = Intent(context, PlaybackCaptureService::class.java)
+                .setAction(ACTION_SET_DSP)
+            putDspSettings(intent, settings)
+            context.startService(intent)
         }
 
         fun stop(context: Context) {
