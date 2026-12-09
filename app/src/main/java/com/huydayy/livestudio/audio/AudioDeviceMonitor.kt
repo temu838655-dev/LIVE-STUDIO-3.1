@@ -41,7 +41,7 @@ class AudioDeviceMonitor(context: Context) {
     }
 
     fun readDevices(): List<StudioAudioDevice> {
-        return audioManager.getDevices(AudioManager.GET_DEVICES_ALL).map { device ->
+        return audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS or AudioManager.GET_DEVICES_OUTPUTS).map { device ->
             StudioAudioDevice(
                 id = device.id,
                 name = device.productName?.toString()?.takeIf { it.isNotBlank() }
