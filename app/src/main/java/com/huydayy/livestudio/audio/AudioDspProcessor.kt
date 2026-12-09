@@ -19,7 +19,10 @@ data class AudioDspSettings(
     val gateThresholdDb: Float = -60f,
     val compressorThresholdDb: Float = -18f,
     val compressorRatio: Float = 2f,
-    val deEsserAmount: Float = 0f
+    val deEsserAmount: Float = 0f,
+    val echoMix: Float = 0f,
+    val reverbMix: Float = 0f,
+    val echoDelayMs: Float = 240f
 )
 
 class AudioDspProcessor(
