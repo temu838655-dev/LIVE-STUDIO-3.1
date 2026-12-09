@@ -44,6 +44,20 @@ object PlaybackCaptureStatus {
         private set
     var localTrackPaused by mutableStateOf(false)
         private set
+    var localTrackPositionMs by mutableStateOf(0L)
+        private set
+    var localTrackDurationMs by mutableStateOf(0L)
+        private set
+
+    internal fun updateTrackProgress(positionMs: Long, durationMs: Long) {
+        localTrackPositionMs = positionMs.coerceAtLeast(0L)
+        localTrackDurationMs = durationMs.coerceAtLeast(0L)
+    }
+
+    internal fun resetTrackProgress() {
+        localTrackPositionMs = 0L
+        localTrackDurationMs = 0L
+    }
 
     internal fun update(activeNow: Boolean, text: String) {
         active = activeNow
@@ -60,6 +74,7 @@ object PlaybackCaptureStatus {
         active = activeNow
         localTrackActive = activeNow
         localTrackPaused = activeNow && pausedNow
+        if (!activeNow) resetTrackProgress()
         message = text
     }
 
@@ -265,6 +280,7 @@ class PlaybackCaptureService : Service() {
         nativeMixer.setDspSettings(requestedDspSettings)
         mixer = nativeMixer
         localTrackPaused = false
+        PlaybackCaptureStatus.resetTrackProgress()
         running = true
         PlaybackCaptureStatus.updateLocalTrack(true, "Đang phát file nhạc qua Oboe • PCM 48 kHz")
 
@@ -297,10 +313,19 @@ class PlaybackCaptureService : Service() {
                             )
                             pushLocalTrackSamples(nativeMixer, converted)
                         }
+                    },
+                    onProgress = { positionMs, durationMs ->
+                        if (running) {
+                            PlaybackCaptureStatus.updateTrackProgress(positionMs, durationMs)
+                        }
                     }
                 )
                 if (running) {
                     pushLocalTrackSamples(nativeMixer, resampler.flush())
+                    PlaybackCaptureStatus.updateTrackProgress(
+                        PlaybackCaptureStatus.localTrackDurationMs,
+                        PlaybackCaptureStatus.localTrackDurationMs
+                    )
                     PlaybackCaptureStatus.updateLocalTrack(false, "Đã phát hết bài hát")
                 }
             } catch (error: Exception) {
