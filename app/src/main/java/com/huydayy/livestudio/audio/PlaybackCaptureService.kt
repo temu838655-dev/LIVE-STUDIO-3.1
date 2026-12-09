@@ -136,7 +136,7 @@ class PlaybackCaptureService : Service() {
         mediaProjection.registerCallback(
             object : MediaProjection.Callback() {
                 override fun onStop() {
-                    stopCapture()
+                    stopCapture(stopProjection = false)
                     stopSelf()
                 }
             },
@@ -202,12 +202,21 @@ class PlaybackCaptureService : Service() {
         }
     }
 
-    private fun stopCapture() {
+    private fun stopCapture(stopProjection: Boolean = true) {
         running = false
         try { recorder?.stop() } catch (_: Exception) { }
-        try { projection?.stop() } catch (_: Exception) { }
+        val captureThread = worker
+        if (captureThread != null && captureThread !== Thread.currentThread()) {
+            try { captureThread.join(500) } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
         releaseRecorder()
+        val currentProjection = projection
         projection = null
+        if (stopProjection) {
+            try { currentProjection?.stop() } catch (_: Exception) { }
+        }
         PlaybackCaptureStatus.update(false, "Đã dừng thu âm thanh hệ thống")
         stopForeground(STOP_FOREGROUND_REMOVE)
     }
