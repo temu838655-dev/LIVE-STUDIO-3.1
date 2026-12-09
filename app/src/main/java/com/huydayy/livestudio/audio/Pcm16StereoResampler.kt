@@ -108,6 +108,23 @@ internal class Pcm16StereoResampler(
         return if (outputFrames == 0) ShortArray(0) else output.copyOf(outputFrames * 2)
     }
 
+    /**
+     * Flushes the final retained source frame at end-of-stream.
+     * The streaming converter intentionally keeps one frame for interpolation;
+     * without this call, every track would lose its final output frame.
+     */
+    fun flush(): ShortArray {
+        if (pendingFrames == 0) return ShortArray(0)
+        val lastOffset = (pendingFrames - 1) * 2
+        val output = shortArrayOf(
+            toPcm16(pending[lastOffset]),
+            toPcm16(pending[lastOffset + 1])
+        )
+        pendingFrames = 0
+        sourcePosition = 0.0
+        return output
+    }
+
     /** Clears interpolation history; call at track start, seek, or decoder format change. */
     fun reset() {
         inputSampleRate = 0
