@@ -152,8 +152,8 @@ public:
         }
 
         constexpr uint64_t kMaxCallbackFrames = 4096;
-        const float micGain = microphoneGain_.load(std::memory_order_relaxed);
-        const float musicGain = musicGain_.load(std::memory_order_relaxed);
+        const float micGain = microphoneGainMilli_.load(std::memory_order_relaxed) * 0.001f;
+        const float musicGain = musicGainMilli_.load(std::memory_order_relaxed) * 0.001f;
         uint64_t processed = 0;
         const uint64_t totalFrames = static_cast<uint64_t>(numFrames);
 
@@ -187,8 +187,14 @@ public:
     }
 
     void setGains(float microphone, float music) noexcept {
-        microphoneGain_.store(std::clamp(microphone, 0.0f, 2.0f), std::memory_order_relaxed);
-        musicGain_.store(std::clamp(music, 0.0f, 2.0f), std::memory_order_relaxed);
+        microphoneGainMilli_.store(
+            static_cast<int32_t>(std::clamp(microphone, 0.0f, 2.0f) * 1000.0f),
+            std::memory_order_relaxed
+        );
+        musicGainMilli_.store(
+            static_cast<int32_t>(std::clamp(music, 0.0f, 2.0f) * 1000.0f),
+            std::memory_order_relaxed
+        );
     }
 
 private:
@@ -215,8 +221,10 @@ private:
     FloatRingBuffer<kRingCapacity> playbackRing_;
     std::array<float, 4096> microphoneScratch_{};
     std::array<float, 8192> playbackScratch_{};
-    std::atomic<float> microphoneGain_{1.0f};
-    std::atomic<float> musicGain_{1.0f};
+    // Integer atomics are guaranteed lock-free on the supported 32-bit and
+    // 64-bit Android ABIs; gain resolution remains 0.001x.
+    std::atomic<int32_t> microphoneGainMilli_{1000};
+    std::atomic<int32_t> musicGainMilli_{1000};
 
     friend class MicrophoneInputCallback;
 };
