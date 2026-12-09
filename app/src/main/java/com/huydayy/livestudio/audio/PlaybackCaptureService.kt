@@ -514,7 +514,7 @@ class PlaybackCaptureService : Service() {
     private fun startWavRecording() {
         val currentMixer = mixer
         if (!running || currentMixer == null) {
-            PlaybackCaptureStatus.updateRecording(false, "Bật System Audio trước khi thu WAV")
+            PlaybackCaptureStatus.updateRecording(false, "Bật nguồn âm thanh (nhạc nền hoặc System Audio) trước khi thu WAV")
             return
         }
         if (recordingRequested || recordingWorker?.isAlive == true) return
