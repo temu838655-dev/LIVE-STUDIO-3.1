@@ -79,3 +79,12 @@ The workflow is located at `.github/workflows/android-ci.yml`. It builds a debug
 ## Audio compatibility notes
 
 A connected headset only provides an input when it exposes a microphone endpoint. Bluetooth hands-free routes can have higher latency and lower capture/playback quality than wired or USB audio. The app must report the selected route and measured/estimated behavior rather than promise a universal latency value.
+
+
+### Phase 2C — Native vocal time effects
+
+- Added fixed-capacity echo and three-line room-reflection buffers to the Oboe microphone DSP path.
+- Echo delay is adjustable from 80–600 ms; echo and reverb wet mix are independently adjustable from 0–65%.
+- Delay buffers are preallocated with the native mixer; the real-time callback does not allocate memory, acquire locks, log, or call JNI.
+- Echo/reverb are applied to the microphone signal only, before the final soft ceiling; backing-track PCM remains independent.
+- These effects are starter algorithms and require listening tests across wired headsets, USB audio interfaces, and device-specific audio routes before production tuning.
