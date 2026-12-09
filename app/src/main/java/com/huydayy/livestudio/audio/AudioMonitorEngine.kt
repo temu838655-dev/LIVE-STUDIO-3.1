@@ -197,12 +197,12 @@ class AudioMonitorEngine(context: Context) {
                             count - written,
                             AudioTrack.WRITE_BLOCKING
                         )
-                        if (result < 0) {
+                        if (result <= 0) {
                             error("Lỗi phát âm thanh: $result")
                         }
                         written += result
                     }
-                } else if (count < 0 && count != AudioRecord.ERROR_INVALID_OPERATION) {
+                } else if (count < 0) {
                     error("Lỗi thu microphone: $count")
                 }
             }
