@@ -1,6 +1,9 @@
 package com.huydayy.livestudio.audio
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -12,6 +15,7 @@ import android.media.audiofx.NoiseSuppressor
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import androidx.core.content.ContextCompat
 import kotlin.math.max
 
 /**
@@ -46,6 +50,7 @@ class AudioMonitorEngine(context: Context) {
     private var focusRequest: android.media.AudioFocusRequest? = null
     private var echoCanceler: AcousticEchoCanceler? = null
     private var noiseSuppressor: NoiseSuppressor? = null
+    private val dspProcessor = AudioDspProcessor(sampleRate = 48_000)
 
     fun start(onState: (String) -> Unit) {
         if (running || worker?.isAlive == true) return
@@ -75,10 +80,18 @@ class AudioMonitorEngine(context: Context) {
         publish("Đã dừng nghe thử")
     }
 
+    @SuppressLint("MissingPermission")
     private fun runMonitor() {
         var focusGranted = false
         var modeChanged = false
         try {
+            check(
+                ContextCompat.checkSelfPermission(
+                    appContext,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+            ) { "Ứng dụng chưa được cấp quyền microphone." }
+
             val sampleRate = 48_000
             val inputMin = AudioRecord.getMinBufferSize(
                 sampleRate,
@@ -171,6 +184,7 @@ class AudioMonitorEngine(context: Context) {
             while (running) {
                 val count = input.read(pcm, 0, pcm.size, AudioRecord.READ_BLOCKING)
                 if (count > 0) {
+                    dspProcessor.process(pcm, count)
                     var written = 0
                     while (running && written < count) {
                         val result = output.write(
