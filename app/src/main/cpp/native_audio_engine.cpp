@@ -138,6 +138,7 @@ public:
 
     void stop() {
         std::lock_guard<std::mutex> lock(controlMutex_);
+        recordingEnabled_.store(false, std::memory_order_release);
         closeStreamsLocked();
         microphoneRing_.reset();
         playbackRing_.reset();
@@ -211,7 +212,6 @@ public:
             recordingEnabled_.store(false, std::memory_order_release);
             return;
         }
-        recordingRing_.reset();
         recordingEnabled_.store(true, std::memory_order_release);
     }
 
