@@ -8,6 +8,7 @@
 #include <cmath>
 #include <memory>
 #include <mutex>
+#include <thread>
 
 namespace {
 
@@ -88,6 +89,7 @@ public:
 
         microphoneRing_.reset();
         playbackRing_.reset();
+        recordingRing_.reset();
         resetDspState();
 
         oboe::AudioStreamBuilder inputBuilder;
@@ -138,7 +140,7 @@ public:
 
     void stop() {
         std::lock_guard<std::mutex> lock(controlMutex_);
-        recordingEnabled_.store(false, std::memory_order_release);
+        setRecordingEnabled(false);
         closeStreamsLocked();
         microphoneRing_.reset();
         playbackRing_.reset();
@@ -201,8 +203,12 @@ public:
             }
             processed += frames;
         }
-        if (recordingEnabled_.load(std::memory_order_relaxed)) {
-            recordingRing_.write(output, totalFrames * kOutputChannels);
+        if (recordingEnabled_.load(std::memory_order_acquire)) {
+            recordingWriters_.fetch_add(1, std::memory_order_acq_rel);
+            if (recordingEnabled_.load(std::memory_order_acquire)) {
+                recordingRing_.write(output, totalFrames * kOutputChannels);
+            }
+            recordingWriters_.fetch_sub(1, std::memory_order_release);
         }
         return oboe::DataCallbackResult::Continue;
     }
@@ -210,8 +216,14 @@ public:
     void setRecordingEnabled(bool enabled) noexcept {
         if (!enabled) {
             recordingEnabled_.store(false, std::memory_order_release);
+            // Called on the control/worker thread, never from the audio callback.
+            // Wait for an in-flight callback write before the consumer drains the tail.
+            while (recordingWriters_.load(std::memory_order_acquire) != 0) {
+                std::this_thread::yield();
+            }
             return;
         }
+        recordingRing_.reset();
         recordingEnabled_.store(true, std::memory_order_release);
     }
 
@@ -377,6 +389,7 @@ private:
     // About 2.7 seconds of stereo float audio absorb short storage scheduling stalls.
     FloatRingBuffer<1u << 18> recordingRing_;
     std::atomic<int32_t> recordingEnabled_{0};
+    std::atomic<int32_t> recordingWriters_{0};
     std::array<float, 4096> microphoneScratch_{};
     std::array<float, 8192> playbackScratch_{};
     // Integer atomics are guaranteed lock-free on the supported 32-bit and
