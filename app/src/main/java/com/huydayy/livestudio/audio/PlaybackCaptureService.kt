@@ -1,0 +1,275 @@
+package com.huydayy.livestudio.audio
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.AudioPlaybackCaptureConfiguration
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.IBinder
+import android.os.Process
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlin.math.sqrt
+
+/**
+ * Diagnostic stage of system playback capture.
+ *
+ * Captures only usages allowed by Android and the source application.
+ * This prototype measures incoming PCM; it deliberately does not bypass
+ * source capture policies or persist captured third-party audio.
+ */
+object PlaybackCaptureStatus {
+    var message by mutableStateOf("Chưa bật thu âm thanh hệ thống")
+        private set
+    var active by mutableStateOf(false)
+        private set
+
+    internal fun update(activeNow: Boolean, text: String) {
+        active = activeNow
+        message = text
+    }
+}
+
+class PlaybackCaptureService : Service() {
+
+    @Volatile private var running = false
+    @Volatile private var recorder: AudioRecord? = null
+    @Volatile private var worker: Thread? = null
+    @Volatile private var projection: MediaProjection? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopCapture()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
+        val resultData = if (Build.VERSION.SDK_INT >= 33) {
+            intent?.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent?.getParcelableExtra(EXTRA_RESULT_DATA)
+        }
+
+        if (resultData == null) {
+            PlaybackCaptureStatus.update(false, "Thiếu dữ liệu cấp quyền MediaProjection")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        createNotificationChannel()
+        val notification = buildNotification("Đang chuẩn bị thu âm thanh hệ thống")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+
+        try {
+            val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE)
+                as MediaProjectionManager
+            projection = manager.getMediaProjection(resultCode, resultData)
+            startCapture(projection ?: error("MediaProjection không khả dụng"))
+        } catch (error: Exception) {
+            PlaybackCaptureStatus.update(
+                false,
+                "Không thể bắt đầu capture: ${error.message ?: "lỗi không xác định"}"
+            )
+            stopSelf()
+        }
+
+        return START_NOT_STICKY
+    }
+
+    private fun startCapture(mediaProjection: MediaProjection) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            error("Playback capture yêu cầu Android 10 trở lên")
+        }
+        check(!running) { "Playback capture đang chạy" }
+
+        val captureConfig = AudioPlaybackCaptureConfiguration.Builder(mediaProjection)
+            .addMatchingUsage(android.media.AudioAttributes.USAGE_MEDIA)
+            .build()
+
+        val format = AudioFormat.Builder()
+            .setSampleRate(SAMPLE_RATE)
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
+            .build()
+
+        val minimum = AudioRecord.getMinBufferSize(
+            SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_STEREO,
+            AudioFormat.ENCODING_PCM_16BIT
+        )
+        check(minimum > 0) { "Thiết bị không hỗ trợ PCM stereo 48 kHz" }
+
+        val audioRecord = AudioRecord.Builder()
+            .setAudioFormat(format)
+            .setBufferSizeInBytes(minimum * 4)
+            .setAudioPlaybackCaptureConfig(captureConfig)
+            .build()
+
+        check(audioRecord.state == AudioRecord.STATE_INITIALIZED) {
+            "Không khởi tạo được playback AudioRecord"
+        }
+
+        projection = mediaProjection
+        mediaProjection.registerCallback(
+            object : MediaProjection.Callback() {
+                override fun onStop() {
+                    stopCapture()
+                    stopSelf()
+                }
+            },
+            android.os.Handler(mainLooper)
+        )
+
+        recorder = audioRecord
+        running = true
+        audioRecord.startRecording()
+        PlaybackCaptureStatus.update(true, "Đang chờ tín hiệu playback PCM 48 kHz…")
+
+        worker = Thread({
+            Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+            val samples = ShortArray(FRAMES_PER_READ * CHANNELS)
+            var lastReport = 0L
+            try {
+                while (running) {
+                    val count = audioRecord.read(
+                        samples, 0, samples.size, AudioRecord.READ_BLOCKING
+                    )
+                    if (count > 0) {
+                        var sumSquares = 0.0
+                        var peak = 0
+                        for (index in 0 until count) {
+                            val sample = samples[index].toInt()
+                            val magnitude = kotlin.math.abs(sample)
+                            if (magnitude > peak) peak = magnitude
+                            sumSquares += sample.toDouble() * sample.toDouble()
+                        }
+                        val rms = sqrt(sumSquares / count) / 32768.0
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (now - lastReport >= REPORT_INTERVAL_MS) {
+                            val dbfs = if (rms > 0.000001) {
+                                20.0 * kotlin.math.log10(rms)
+                            } else {
+                                -120.0
+                            }
+                            val signal = if (peak > 0) "Có tín hiệu" else "Chưa có tín hiệu"
+                            PlaybackCaptureStatus.update(
+                                true,
+                                "$signal • RMS ${"%.1f".format(dbfs)} dBFS • Peak $peak"
+                            )
+                            lastReport = now
+                        }
+                    } else if (count < 0) {
+                        error("Playback capture read lỗi: $count")
+                    }
+                }
+            } catch (error: Exception) {
+                if (running) {
+                    PlaybackCaptureStatus.update(
+                        false,
+                        "Playback capture lỗi: ${error.message ?: "không xác định"}"
+                    )
+                }
+                stopSelf()
+            } finally {
+                running = false
+                releaseRecorder()
+            }
+        }, "LiveStudio-PlaybackCapture").apply {
+            start()
+        }
+    }
+
+    private fun stopCapture() {
+        running = false
+        try { recorder?.stop() } catch (_: Exception) { }
+        try { projection?.stop() } catch (_: Exception) { }
+        releaseRecorder()
+        projection = null
+        PlaybackCaptureStatus.update(false, "Đã dừng thu âm thanh hệ thống")
+        stopForeground(STOP_FOREGROUND_REMOVE)
+    }
+
+    private fun releaseRecorder() {
+        val current = recorder
+        recorder = null
+        try { current?.release() } catch (_: Exception) { }
+        worker = null
+    }
+
+    override fun onDestroy() {
+        stopCapture()
+        super.onDestroy()
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Live Studio playback capture",
+                NotificationManager.IMPORTANCE_LOW
+            )
+            getSystemService(NotificationManager::class.java)
+                .createNotificationChannel(channel)
+        }
+    }
+
+    private fun buildNotification(text: String): Notification =
+        NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle("LIVE STUDIO 3.1")
+            .setContentText(text)
+            .setOngoing(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .build()
+
+    companion object {
+        private const val CHANNEL_ID = "live_studio_playback_capture"
+        private const val NOTIFICATION_ID = 3102
+        private const val ACTION_START = "com.huydayy.livestudio.CAPTURE_START"
+        private const val ACTION_STOP = "com.huydayy.livestudio.CAPTURE_STOP"
+        private const val EXTRA_RESULT_CODE = "projection_result_code"
+        private const val EXTRA_RESULT_DATA = "projection_result_data"
+        private const val SAMPLE_RATE = 48_000
+        private const val CHANNELS = 2
+        private const val FRAMES_PER_READ = 480
+        private const val REPORT_INTERVAL_MS = 500L
+
+        fun start(context: Context, resultCode: Int, data: Intent) {
+            val intent = Intent(context, PlaybackCaptureService::class.java)
+                .setAction(ACTION_START)
+                .putExtra(EXTRA_RESULT_CODE, resultCode)
+                .putExtra(EXTRA_RESULT_DATA, data)
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun stop(context: Context) {
+            context.startService(
+                Intent(context, PlaybackCaptureService::class.java)
+                    .setAction(ACTION_STOP)
+            )
+        }
+    }
+}
