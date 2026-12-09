@@ -36,10 +36,19 @@ object PlaybackCaptureStatus {
         private set
     var active by mutableStateOf(false)
         private set
+    var recordingMessage by mutableStateOf("Chưa thu âm WAV")
+        private set
+    var recordingActive by mutableStateOf(false)
+        private set
 
     internal fun update(activeNow: Boolean, text: String) {
         active = activeNow
         message = text
+    }
+
+    internal fun updateRecording(activeNow: Boolean, text: String) {
+        recordingActive = activeNow
+        recordingMessage = text
     }
 }
 
@@ -50,6 +59,8 @@ class PlaybackCaptureService : Service() {
     @Volatile private var worker: Thread? = null
     @Volatile private var projection: MediaProjection? = null
     @Volatile private var mixer: OboeMixerEngine? = null
+    @Volatile private var recordingRequested = false
+    @Volatile private var recordingWorker: Thread? = null
     private var requestedMicrophoneGain = 1.0f
     private var requestedMusicGain = 1.0f
     private var requestedDspSettings = AudioDspSettings()
@@ -60,6 +71,14 @@ class PlaybackCaptureService : Service() {
         if (intent?.action == ACTION_STOP) {
             stopCapture()
             stopSelf()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_RECORD_START) {
+            startWavRecording()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_RECORD_STOP) {
+            stopWavRecording()
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_SET_GAINS) {
@@ -259,6 +278,7 @@ class PlaybackCaptureService : Service() {
         stopProjection: Boolean = true,
         updateStatus: Boolean = true
     ) {
+        stopWavRecording()
         running = false
         try { recorder?.stop() } catch (_: Exception) { }
         val captureThread = worker
@@ -280,6 +300,83 @@ class PlaybackCaptureService : Service() {
             PlaybackCaptureStatus.update(false, "Đã dừng thu âm thanh hệ thống")
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
+    }
+
+    private fun startWavRecording() {
+        val currentMixer = mixer
+        if (!running || currentMixer == null) {
+            PlaybackCaptureStatus.updateRecording(false, "Bật System Audio trước khi thu WAV")
+            return
+        }
+        if (recordingRequested || recordingWorker?.isAlive == true) return
+
+        val directory = getExternalFilesDir(android.os.Environment.DIRECTORY_MUSIC)
+            ?: java.io.File(filesDir, "Music")
+        val stamp = java.text.SimpleDateFormat(
+            "yyyyMMdd_HHmmss", java.util.Locale.US
+        ).format(java.util.Date())
+        val file = java.io.File(directory, "LiveStudio/LiveStudio_$stamp.wav")
+
+        try {
+            val writer = WavFileWriter(file)
+            recordingRequested = true
+            currentMixer.setRecordingEnabled(true)
+            PlaybackCaptureStatus.updateRecording(true, "ĐANG THU MASTER • WAV 48 kHz / Stereo")
+            recordingWorker = Thread({
+                val samples = FloatArray(RECORD_READ_SAMPLES)
+                var totalSamples = 0L
+                var failure: String? = null
+                try {
+                    while (recordingRequested) {
+                        val count = currentMixer.readRecordedMaster(samples)
+                        if (count > 0) {
+                            writer.writeFloatPcm(samples, count)
+                            totalSamples += count
+                        } else {
+                            try { Thread.sleep(4) } catch (_: InterruptedException) {
+                                Thread.currentThread().interrupt()
+                                break
+                            }
+                        }
+                    }
+                    while (true) {
+                        val count = currentMixer.readRecordedMaster(samples)
+                        if (count <= 0) break
+                        writer.writeFloatPcm(samples, count)
+                        totalSamples += count
+                    }
+                } catch (error: Exception) {
+                    failure = error.message ?: "lỗi ghi WAV"
+                } finally {
+                    try { writer.close() } catch (error: Exception) {
+                        if (failure == null) failure = error.message ?: "không hoàn tất được WAV"
+                    }
+                    recordingRequested = false
+                    recordingWorker = null
+                    val result = failure?.let { "Lỗi ghi WAV: $it" }
+                        ?: "Đã lưu WAV • ${totalSamples / 2} frames • ${file.absolutePath}"
+                    PlaybackCaptureStatus.updateRecording(false, result)
+                }
+            }, "LiveStudio-WavWriter").apply { start() }
+        } catch (error: Exception) {
+            recordingRequested = false
+            currentMixer.setRecordingEnabled(false)
+            PlaybackCaptureStatus.updateRecording(
+                false, "Không tạo được file WAV: ${error.message ?: "lỗi không xác định"}"
+            )
+        }
+    }
+
+    private fun stopWavRecording() {
+        val currentMixer = mixer
+        recordingRequested = false
+        currentMixer?.setRecordingEnabled(false)
+        val thread = recordingWorker
+        if (thread != null && thread !== Thread.currentThread()) {
+            try { thread.join(4_000) } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
     }
 
     private fun releaseRecorder() {
@@ -328,6 +425,8 @@ class PlaybackCaptureService : Service() {
         private const val ACTION_STOP = "com.huydayy.livestudio.CAPTURE_STOP"
         private const val ACTION_SET_GAINS = "com.huydayy.livestudio.CAPTURE_SET_GAINS"
         private const val ACTION_SET_DSP = "com.huydayy.livestudio.CAPTURE_SET_DSP"
+        private const val ACTION_RECORD_START = "com.huydayy.livestudio.CAPTURE_RECORD_START"
+        private const val ACTION_RECORD_STOP = "com.huydayy.livestudio.CAPTURE_RECORD_STOP"
         private const val EXTRA_DSP_ENABLED = "mixer_dsp_enabled"
         private const val EXTRA_DSP_LOW = "mixer_dsp_low"
         private const val EXTRA_DSP_MID = "mixer_dsp_mid"
@@ -346,6 +445,7 @@ class PlaybackCaptureService : Service() {
         private const val SAMPLE_RATE = 48_000
         private const val CHANNELS = 2
         private const val FRAMES_PER_READ = 480
+        private const val RECORD_READ_SAMPLES = 4096
         private const val REPORT_INTERVAL_MS = 500L
 
         private fun putDspSettings(intent: Intent, settings: AudioDspSettings) {
@@ -408,6 +508,20 @@ class PlaybackCaptureService : Service() {
                 .setAction(ACTION_SET_DSP)
             putDspSettings(intent, settings)
             context.startService(intent)
+        }
+
+        fun startRecording(context: Context) {
+            context.startService(
+                Intent(context, PlaybackCaptureService::class.java)
+                    .setAction(ACTION_RECORD_START)
+            )
+        }
+
+        fun stopRecording(context: Context) {
+            context.startService(
+                Intent(context, PlaybackCaptureService::class.java)
+                    .setAction(ACTION_RECORD_STOP)
+            )
         }
 
         fun stop(context: Context) {
