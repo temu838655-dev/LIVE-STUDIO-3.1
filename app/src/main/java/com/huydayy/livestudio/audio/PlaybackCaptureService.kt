@@ -102,6 +102,7 @@ class PlaybackCaptureService : Service() {
         }
         requestedMicrophoneGain = intent?.getFloatExtra(EXTRA_MIC_GAIN, 1.0f) ?: 1.0f
         requestedMusicGain = intent?.getFloatExtra(EXTRA_MUSIC_GAIN, 1.0f) ?: 1.0f
+        requestedPitchSemitones = intent?.getFloatExtra(EXTRA_PITCH_SEMITONES, requestedPitchSemitones)?.coerceIn(-12f, 12f) ?: requestedPitchSemitones
         requestedDspSettings = intent?.let(::readDspSettings) ?: AudioDspSettings()
 
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
@@ -498,6 +499,7 @@ class PlaybackCaptureService : Service() {
             data: Intent,
             microphoneGain: Float = 1.0f,
             musicGain: Float = 1.0f,
+            pitchSemitones: Float = 0f,
             dspSettings: AudioDspSettings = AudioDspSettings()
         ) {
             val intent = Intent(context, PlaybackCaptureService::class.java)
@@ -506,6 +508,7 @@ class PlaybackCaptureService : Service() {
                 .putExtra(EXTRA_RESULT_DATA, data)
                 .putExtra(EXTRA_MIC_GAIN, microphoneGain)
                 .putExtra(EXTRA_MUSIC_GAIN, musicGain)
+                .putExtra(EXTRA_PITCH_SEMITONES, pitchSemitones.coerceIn(-12f, 12f))
             putDspSettings(intent, dspSettings)
             ContextCompat.startForegroundService(context, intent)
         }
