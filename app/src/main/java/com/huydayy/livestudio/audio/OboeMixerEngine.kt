@@ -35,7 +35,8 @@ class OboeMixerEngine : AutoCloseable {
                 handle, settings.enabled, settings.lowGainDb, settings.midGainDb,
                 settings.highGainDb, settings.gateThresholdDb,
                 settings.compressorThresholdDb, settings.compressorRatio,
-                settings.deEsserAmount
+                settings.deEsserAmount, settings.echoMix, settings.reverbMix,
+                settings.echoDelayMs
             )
         }
     }
@@ -67,7 +68,10 @@ class OboeMixerEngine : AutoCloseable {
         gateDb: Float,
         compressorDb: Float,
         ratio: Float,
-        deEsser: Float
+        deEsser: Float,
+        echoMix: Float,
+        reverbMix: Float,
+        echoDelayMs: Float
     )
     private external fun nativePushPlaybackPcm16(
         handle: Long,
