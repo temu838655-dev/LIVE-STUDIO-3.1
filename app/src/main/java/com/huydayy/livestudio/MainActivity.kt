@@ -188,7 +188,7 @@ class MainActivity : ComponentActivity() {
                                     playingRecordingName = null
                                     PlaybackCaptureStatus.updateRecording(
                                         false,
-                                        "Lỗi phát WAV (\u0024what/\u0024extra)"
+                                        "Lỗi phát WAV ($what/$extra)"
                                     )
                                     true
                                 }
