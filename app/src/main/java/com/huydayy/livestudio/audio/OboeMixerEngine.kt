@@ -29,6 +29,11 @@ class OboeMixerEngine : AutoCloseable {
     }
 
     @Synchronized
+    fun setPitchSemitones(semitones: Float) {
+        if (handle != 0L) nativeSetPitchSemitones(semitones.coerceIn(-12f, 12f))
+    }
+
+    @Synchronized
     fun setDspSettings(settings: AudioDspSettings) {
         if (handle != 0L) {
             nativeSetDspSettings(
@@ -75,6 +80,7 @@ class OboeMixerEngine : AutoCloseable {
     private external fun nativeStart(handle: Long): Int
     private external fun nativeStop(handle: Long)
     private external fun nativeSetGains(handle: Long, microphone: Float, music: Float)
+    private external fun nativeSetPitchSemitones(handle: Long, semitones: Float)
     private external fun nativeSetDspSettings(
         handle: Long,
         enabled: Boolean,
