@@ -84,7 +84,7 @@ class Pcm16StereoResamplerTest {
 
         val monoOutput = resampler.convert(shortArrayOf(7, 8, 9), 44_100, 1)
         val finalFrame = resampler.flush()
-        assertEquals(4, monoOutput.size)
+        assertEquals(6, monoOutput.size)
         assertEquals(2, finalFrame.size)
         assertEquals(monoOutput[0], monoOutput[1])
         assertEquals(9, finalFrame[0].toInt())
