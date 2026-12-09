@@ -40,6 +40,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -203,6 +204,7 @@ class MainActivity : ComponentActivity() {
                         localTrackPaused = PlaybackCaptureStatus.localTrackPaused,
                         localTrackPositionMs = PlaybackCaptureStatus.localTrackPositionMs,
                         localTrackDurationMs = PlaybackCaptureStatus.localTrackDurationMs,
+                        onSeekLocalTrack = { PlaybackCaptureService.seekLocalTrack(this@MainActivity, it) },
                         recordingStatus = PlaybackCaptureStatus.recordingMessage,
                         recordingActive = PlaybackCaptureStatus.recordingActive,
                         recordings = recordings,
@@ -411,6 +413,7 @@ private fun StudioDashboard(
     localTrackPaused: Boolean,
     localTrackPositionMs: Long,
     localTrackDurationMs: Long,
+    onSeekLocalTrack: (Long) -> Unit,
     recordingStatus: String,
     recordingActive: Boolean,
     recordings: List<File>,
@@ -518,6 +521,7 @@ private fun StudioDashboard(
             isPaused = localTrackPaused,
             positionMs = localTrackPositionMs,
             durationMs = localTrackDurationMs,
+            onSeek = onSeekLocalTrack,
             canPlay = selectedTrackName != null && (!playbackCaptureActive || localTrackActive),
             onChoose = onChooseTrack,
             onPlay = onPlayLocalTrack,
@@ -990,11 +994,17 @@ private fun LocalTrackPickerCard(
     isPaused: Boolean,
     positionMs: Long,
     durationMs: Long,
+    onSeek: (Long) -> Unit,
     canPlay: Boolean,
     onChoose: () -> Unit,
     onPlay: () -> Unit,
     onPauseResume: () -> Unit
 ) {
+    var seekDraftMs by remember { mutableStateOf(positionMs.toFloat()) }
+    var isSeeking by remember { mutableStateOf(false) }
+    LaunchedEffect(positionMs) {
+        if (!isSeeking) seekDraftMs = positionMs.toFloat()
+    }
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
@@ -1016,17 +1026,24 @@ private fun LocalTrackPickerCard(
             }
             if (isPlaying && durationMs > 0L) {
                 val progress = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier.fillMaxWidth(),
-                    color = StudioMint,
-                    trackColor = Color(0xFF263247)
+                Slider(
+                    value = seekDraftMs.coerceIn(0f, durationMs.toFloat()),
+                    onValueChange = {
+                        isSeeking = true
+                        seekDraftMs = it
+                    },
+                    valueRange = 0f..durationMs.toFloat().coerceAtLeast(1f),
+                    enabled = isPlaying,
+                    onValueChangeFinished = {
+                        onSeek(seekDraftMs.toLong())
+                        isSeeking = false
+                    }
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(formatTrackTime(positionMs), color = StudioMuted, fontSize = 10.sp)
+                    Text(formatTrackTime(if (isSeeking) seekDraftMs.toLong() else positionMs), color = StudioMuted, fontSize = 10.sp)
                     Text(formatTrackTime(durationMs), color = StudioMuted, fontSize = 10.sp)
                 }
             } else if (isPlaying) {
