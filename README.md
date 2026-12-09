@@ -12,7 +12,7 @@ Android mini vocal studio combining live voice processing, karaoke playback and 
 
 ## Current implementation status
 
-### Phase 1 — Android foundation (implemented; CI verification in progress)
+### Phase 1 — Android foundation (implemented)
 
 - Android application scaffold using Kotlin and Jetpack Compose.
 - Dark studio dashboard.
@@ -30,6 +30,16 @@ Android mini vocal studio combining live voice processing, karaoke playback and 
 - Live monitor state and microphone permission handling.
 - Headphone safety guidance to reduce acoustic feedback.
 - Lifecycle-safe shutdown and cleanup of audio resources.
+
+### Phase 2A — System playback capture diagnostic (prototype)
+
+- User-consented Android MediaProjection flow.
+- Foreground service declared with the mediaProjection service type.
+- Android 10+ AudioPlaybackCapture for eligible `USAGE_MEDIA` playback.
+- 48 kHz stereo PCM16 capture and RMS/peak signal diagnostics in the dashboard.
+- Explicit start/stop controls and cleanup when projection is revoked.
+
+**Capture restrictions:** Android playback capture only receives audio when the source app allows capture and its audio usage matches the capture policy. Some apps, protected content and device configurations may return silence or deny capture. This prototype only measures PCM level; it does not yet route captured samples into Oboe, mix them with the microphone, or record them. It does not extract YouTube streams or bypass DRM/capture policy.
 
 **Important:** This is an in-app monitoring prototype, not yet a production low-latency DSP engine. It does not replace the microphone input of YouTube, TikTok or arbitrary third-party apps. Auto-Tune, pitch detection, EQ, reverb, karaoke playback and recording are not marked complete yet.
 
@@ -51,7 +61,7 @@ The workflow is located at `.github/workflows/android-ci.yml`. It builds a debug
 ## Planned engineering phases
 
 1. Complete audio device discovery and routing diagnostics.
-2. Production low-latency audio engine (AAudio / Oboe), route selection and measured latency.
+2. Connect system playback PCM and microphone input to a lock-free Oboe mixer; measure end-to-end latency.
 3. DSP plugin chain: gate, EQ, compressor, de-esser, reverb and delay.
 4. Pitch detection and pitch correction with formant-aware processing.
 5. In-app karaoke playback, key transpose and harmony.
