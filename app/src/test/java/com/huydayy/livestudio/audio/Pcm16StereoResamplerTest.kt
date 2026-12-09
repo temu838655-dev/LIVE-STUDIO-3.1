@@ -77,6 +77,17 @@ class Pcm16StereoResamplerTest {
     }
 
     @Test
+    fun flushExtendsSingleLowRateFrameToPreserveOutputDuration() {
+        val resampler = Pcm16StereoResampler()
+        val streamed = resampler.convert(shortArrayOf(1_200), 8_000, 1)
+        val tail = resampler.flush()
+
+        assertEquals(0, streamed.size)
+        assertEquals(12, tail.size)
+        for (sample in tail) assertEquals(1_200, sample.toInt())
+    }
+
+    @Test
     fun resetAllowsNewDecoderFormatAfterSeekOrTrackChange() {
         val resampler = Pcm16StereoResampler()
         resampler.convert(shortArrayOf(1, 2, 3, 4), 48_000, 2)
