@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlin.math.sqrt
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Diagnostic stage of system playback capture.
@@ -93,6 +94,7 @@ class PlaybackCaptureService : Service() {
     @Volatile private var mixer: OboeMixerEngine? = null
     @Volatile private var recordingRequested = false
     @Volatile private var localTrackPaused = false
+    private val pendingSeekPositionMs = AtomicReference<Long?>(null)
     @Volatile private var recordingWorker: Thread? = null
     private var requestedMicrophoneGain = 1.0f
     private var requestedMusicGain = 1.0f
@@ -158,6 +160,17 @@ class PlaybackCaptureService : Service() {
                 mixer?.setGains(requestedMicrophoneGain, 0f)
                 PlaybackCaptureStatus.updateLocalTrack(
                     true, "Đã tạm dừng nhạc nền • microphone vẫn hoạt động", pausedNow = true
+                )
+            }
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_LOCAL_TRACK_SEEK) {
+            if (running && PlaybackCaptureStatus.localTrackActive) {
+                val requested = intent.getLongExtra(EXTRA_SEEK_POSITION_MS, 0L)
+                    .coerceAtLeast(0L)
+                val duration = PlaybackCaptureStatus.localTrackDurationMs
+                pendingSeekPositionMs.set(
+                    if (duration > 0L) requested.coerceAtMost(duration) else requested
                 )
             }
             return START_NOT_STICKY
@@ -280,6 +293,7 @@ class PlaybackCaptureService : Service() {
         nativeMixer.setDspSettings(requestedDspSettings)
         mixer = nativeMixer
         localTrackPaused = false
+        pendingSeekPositionMs.set(null)
         PlaybackCaptureStatus.resetTrackProgress()
         running = true
         PlaybackCaptureStatus.updateLocalTrack(true, "Đang phát file nhạc qua Oboe • PCM 48 kHz")
@@ -299,7 +313,7 @@ class PlaybackCaptureService : Service() {
                         hasDecoderFormat = true
                     },
                     onPcm = { pcm, format ->
-                        while (running && localTrackPaused) {
+                        while (running && localTrackPaused && pendingSeekPositionMs.get() == null) {
                             try {
                                 Thread.sleep(10)
                             } catch (_: InterruptedException) {
@@ -318,6 +332,14 @@ class PlaybackCaptureService : Service() {
                         if (running) {
                             PlaybackCaptureStatus.updateTrackProgress(positionMs, durationMs)
                         }
+                    },
+                    takeSeekRequest = { pendingSeekPositionMs.getAndSet(null) },
+                    onSeekApplied = { positionMs ->
+                        resampler.reset()
+                        nativeMixer.flushPlaybackQueue()
+                        PlaybackCaptureStatus.updateTrackProgress(
+                            positionMs, PlaybackCaptureStatus.localTrackDurationMs
+                        )
                     }
                 )
                 if (running) {
@@ -356,7 +378,7 @@ class PlaybackCaptureService : Service() {
         samples: ShortArray
     ) {
         var offset = 0
-        while (offset < samples.size && running) {
+        while (offset < samples.size && running && pendingSeekPositionMs.get() == null) {
             val end = (offset + 2048).coerceAtMost(samples.size)
             val chunk = samples.copyOfRange(offset, end)
             val accepted = targetMixer.pushPlaybackPcm16(chunk, chunk.size)
@@ -514,6 +536,7 @@ class PlaybackCaptureService : Service() {
         stopWavRecording()
         running = false
         localTrackPaused = false
+        pendingSeekPositionMs.set(null)
         try { recorder?.stop() } catch (_: Exception) { }
         val captureThread = worker
         if (captureThread != null && captureThread !== Thread.currentThread()) {
@@ -666,7 +689,9 @@ class PlaybackCaptureService : Service() {
         private const val ACTION_LOCAL_TRACK_START = "com.huydayy.livestudio.LOCAL_TRACK_START"
         private const val ACTION_LOCAL_TRACK_PAUSE = "com.huydayy.livestudio.LOCAL_TRACK_PAUSE"
         private const val ACTION_LOCAL_TRACK_RESUME = "com.huydayy.livestudio.LOCAL_TRACK_RESUME"
+        private const val ACTION_LOCAL_TRACK_SEEK = "com.huydayy.livestudio.LOCAL_TRACK_SEEK"
         private const val EXTRA_LOCAL_TRACK_URI = "local_track_uri"
+        private const val EXTRA_SEEK_POSITION_MS = "local_track_seek_position_ms"
         private const val ACTION_STOP = "com.huydayy.livestudio.CAPTURE_STOP"
         private const val ACTION_SET_GAINS = "com.huydayy.livestudio.CAPTURE_SET_GAINS"
         private const val ACTION_SET_DSP = "com.huydayy.livestudio.CAPTURE_SET_DSP"
@@ -772,6 +797,14 @@ class PlaybackCaptureService : Service() {
             context.startService(
                 Intent(context, PlaybackCaptureService::class.java)
                     .setAction(ACTION_LOCAL_TRACK_RESUME)
+            )
+        }
+
+        fun seekLocalTrack(context: Context, positionMs: Long) {
+            context.startService(
+                Intent(context, PlaybackCaptureService::class.java)
+                    .setAction(ACTION_LOCAL_TRACK_SEEK)
+                    .putExtra(EXTRA_SEEK_POSITION_MS, positionMs.coerceAtLeast(0L))
             )
         }
 
