@@ -47,6 +47,11 @@ class OboeMixerEngine : AutoCloseable {
     }
 
     @Synchronized
+    fun getRecordingDroppedSamples(): Int {
+        return if (handle != 0L) nativeGetRecordingDroppedSamples(handle) else 0
+    }
+
+    @Synchronized
     fun readRecordedMaster(destination: FloatArray, maxSamples: Int = destination.size): Int {
         if (handle == 0L || maxSamples <= 0) return 0
         return nativeReadRecordedMaster(handle, destination, maxSamples.coerceAtMost(destination.size))
@@ -85,6 +90,7 @@ class OboeMixerEngine : AutoCloseable {
         echoDelayMs: Float
     )
     private external fun nativeSetRecordingEnabled(handle: Long, enabled: Boolean)
+    private external fun nativeGetRecordingDroppedSamples(handle: Long): Int
     private external fun nativeReadRecordedMaster(
         handle: Long,
         destination: FloatArray,
