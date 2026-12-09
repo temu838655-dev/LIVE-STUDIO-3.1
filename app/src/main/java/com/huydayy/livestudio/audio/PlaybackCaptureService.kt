@@ -24,6 +24,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlin.math.sqrt
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
  * Diagnostic stage of system playback capture.
@@ -95,6 +97,8 @@ class PlaybackCaptureService : Service() {
     @Volatile private var recordingRequested = false
     @Volatile private var localTrackPaused = false
     private val pendingSeekPositionMs = AtomicReference<Long?>(null)
+    private val pendingNextTrack = AtomicBoolean(false)
+    private val localTrackQueue = ConcurrentLinkedQueue<String>()
     @Volatile private var recordingWorker: Thread? = null
     private var requestedMicrophoneGain = 1.0f
     private var requestedMusicGain = 1.0f
@@ -111,6 +115,7 @@ class PlaybackCaptureService : Service() {
         }
         if (intent?.action == ACTION_LOCAL_TRACK_START) {
             val trackUri = intent.getStringExtra(EXTRA_LOCAL_TRACK_URI)?.let(android.net.Uri::parse)
+            val queuedUris = intent.getStringArrayListExtra(EXTRA_QUEUE_TRACK_URIS).orEmpty()
             if (trackUri == null) {
                 PlaybackCaptureStatus.updateLocalTrack(false, "Thiếu URI file nhạc")
                 stopSelf()
@@ -142,7 +147,7 @@ class PlaybackCaptureService : Service() {
                         }
                         else -> startForeground(NOTIFICATION_ID, notification)
                     }
-                    startLocalTrack(trackUri)
+                    startLocalTrack(trackUri, queuedUris)
                 } catch (error: Exception) {
                     stopCapture(updateStatus = false)
                     PlaybackCaptureStatus.updateLocalTrack(
@@ -161,6 +166,12 @@ class PlaybackCaptureService : Service() {
                 PlaybackCaptureStatus.updateLocalTrack(
                     true, "Đã tạm dừng nhạc nền • microphone vẫn hoạt động", pausedNow = true
                 )
+            }
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_LOCAL_TRACK_NEXT) {
+            if (running && PlaybackCaptureStatus.localTrackActive && localTrackQueue.isNotEmpty()) {
+                pendingNextTrack.set(true)
             }
             return START_NOT_STICKY
         }
@@ -275,7 +286,7 @@ class PlaybackCaptureService : Service() {
      * the shared Oboe mixer. The native microphone input stream remains active,
      * so the microphone and backing track are mixed through the same output path.
      */
-    private fun startLocalTrack(uri: android.net.Uri) {
+    private fun startLocalTrack(uri: android.net.Uri, queuedUris: List<String>) {
         check(!running) { "Audio engine đang chạy; hãy dừng nguồn hiện tại trước" }
         check(
             ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
@@ -294,6 +305,9 @@ class PlaybackCaptureService : Service() {
         mixer = nativeMixer
         localTrackPaused = false
         pendingSeekPositionMs.set(null)
+        pendingNextTrack.set(false)
+        localTrackQueue.clear()
+        queuedUris.forEach { localTrackQueue.offer(it) }
         PlaybackCaptureStatus.resetTrackProgress()
         running = true
         PlaybackCaptureStatus.updateLocalTrack(true, "Đang phát file nhạc qua Oboe • PCM 48 kHz")
@@ -301,54 +315,101 @@ class PlaybackCaptureService : Service() {
         worker = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
             val resampler = Pcm16StereoResampler(SAMPLE_RATE)
-            var hasDecoderFormat = false
+            var currentUri: android.net.Uri? = uri
             try {
-                MediaCodecTrackDecoder(this, uri).decode(
-                    shouldContinue = { running },
-                    onFormat = {
-                        if (hasDecoderFormat && running) {
+                while (running && currentUri != null) {
+                    pendingNextTrack.set(false)
+                    var hasDecoderFormat = false
+                    var decoderFailure: Exception? = null
+                    try {
+                        MediaCodecTrackDecoder(this, currentUri).decode(
+                            shouldContinue = { running && !pendingNextTrack.get() },
+                            onFormat = {
+                                if (hasDecoderFormat && running && !pendingNextTrack.get()) {
+                                    pushLocalTrackSamples(nativeMixer, resampler.flush())
+                                }
+                                resampler.reset()
+                                hasDecoderFormat = true
+                            },
+                            onPcm = { pcm, format ->
+                                while (
+                                    running && localTrackPaused &&
+                                    pendingSeekPositionMs.get() == null &&
+                                    !pendingNextTrack.get()
+                                ) {
+                                    try {
+                                        Thread.sleep(10)
+                                    } catch (_: InterruptedException) {
+                                        Thread.currentThread().interrupt()
+                                        break
+                                    }
+                                }
+                                if (running && !localTrackPaused && !pendingNextTrack.get()) {
+                                    val converted = resampler.convert(
+                                        pcm, format.sampleRate, format.channelCount
+                                    )
+                                    pushLocalTrackSamples(nativeMixer, converted)
+                                }
+                            },
+                            onProgress = { positionMs, durationMs ->
+                                if (running && !pendingNextTrack.get()) {
+                                    PlaybackCaptureStatus.updateTrackProgress(positionMs, durationMs)
+                                }
+                            },
+                            takeSeekRequest = { pendingSeekPositionMs.getAndSet(null) },
+                            onSeekApplied = { positionMs ->
+                                resampler.reset()
+                                nativeMixer.flushPlaybackQueue()
+                                PlaybackCaptureStatus.updateTrackProgress(
+                                    positionMs, PlaybackCaptureStatus.localTrackDurationMs
+                                )
+                            }
+                        )
+                    } catch (error: Exception) {
+                        decoderFailure = error
+                    }
+
+                    if (!running) break
+                    if (decoderFailure != null && !pendingNextTrack.get()) {
+                        throw decoderFailure
+                    }
+
+                    val skipRequested = pendingNextTrack.getAndSet(false)
+                    val nextUri = localTrackQueue.poll()?.let(android.net.Uri::parse)
+                    if (nextUri != null) {
+                        if (skipRequested) {
+                            nativeMixer.flushPlaybackQueue()
+                        } else {
                             pushLocalTrackSamples(nativeMixer, resampler.flush())
                         }
                         resampler.reset()
-                        hasDecoderFormat = true
-                    },
-                    onPcm = { pcm, format ->
-                        while (running && localTrackPaused && pendingSeekPositionMs.get() == null) {
-                            try {
-                                Thread.sleep(10)
-                            } catch (_: InterruptedException) {
-                                Thread.currentThread().interrupt()
-                                break
-                            }
-                        }
-                        if (running && !localTrackPaused) {
-                            val converted = resampler.convert(
-                                pcm, format.sampleRate, format.channelCount
-                            )
-                            pushLocalTrackSamples(nativeMixer, converted)
-                        }
-                    },
-                    onProgress = { positionMs, durationMs ->
-                        if (running) {
-                            PlaybackCaptureStatus.updateTrackProgress(positionMs, durationMs)
-                        }
-                    },
-                    takeSeekRequest = { pendingSeekPositionMs.getAndSet(null) },
-                    onSeekApplied = { positionMs ->
-                        resampler.reset()
-                        nativeMixer.flushPlaybackQueue()
-                        PlaybackCaptureStatus.updateTrackProgress(
-                            positionMs, PlaybackCaptureStatus.localTrackDurationMs
+                        pendingSeekPositionMs.set(null)
+                        PlaybackCaptureStatus.resetTrackProgress()
+                        PlaybackCaptureStatus.updateLocalTrack(
+                            true,
+                            if (skipRequested) "Đang chuyển sang bài tiếp theo" else "Đang tự động phát bài tiếp theo"
                         )
+                        currentUri = nextUri
+                    } else {
+                        if (!skipRequested) {
+                            pushLocalTrackSamples(nativeMixer, resampler.flush())
+                            PlaybackCaptureStatus.updateTrackProgress(
+                                PlaybackCaptureStatus.localTrackDurationMs,
+                                PlaybackCaptureStatus.localTrackDurationMs
+                            )
+                        }
+                        PlaybackCaptureStatus.updateLocalTrack(
+                            false,
+                            if (decoderFailure != null) {
+                                "Lỗi giải mã/phát nhạc: ${decoderFailure.message ?: "không xác định"}"
+                            } else if (skipRequested) {
+                                "Đã hết bài trong hàng đợi"
+                            } else {
+                                "Đã phát hết playlist"
+                            }
+                        )
+                        currentUri = null
                     }
-                )
-                if (running) {
-                    pushLocalTrackSamples(nativeMixer, resampler.flush())
-                    PlaybackCaptureStatus.updateTrackProgress(
-                        PlaybackCaptureStatus.localTrackDurationMs,
-                        PlaybackCaptureStatus.localTrackDurationMs
-                    )
-                    PlaybackCaptureStatus.updateLocalTrack(false, "Đã phát hết bài hát")
                 }
             } catch (error: Exception) {
                 if (running) {
@@ -360,12 +421,14 @@ class PlaybackCaptureService : Service() {
             } finally {
                 running = false
                 localTrackPaused = false
+                pendingNextTrack.set(false)
+                localTrackQueue.clear()
                 PlaybackCaptureStatus.updateLocalTrack(false, PlaybackCaptureStatus.message)
                 stopWavRecording()
                 worker = null
                 stopSelf()
             }
-        }, "LiveStudio-LocalTrack").apply { start() }
+        }
     }
 
     /**
@@ -690,7 +753,9 @@ class PlaybackCaptureService : Service() {
         private const val ACTION_LOCAL_TRACK_PAUSE = "com.huydayy.livestudio.LOCAL_TRACK_PAUSE"
         private const val ACTION_LOCAL_TRACK_RESUME = "com.huydayy.livestudio.LOCAL_TRACK_RESUME"
         private const val ACTION_LOCAL_TRACK_SEEK = "com.huydayy.livestudio.LOCAL_TRACK_SEEK"
+        private const val ACTION_LOCAL_TRACK_NEXT = "com.huydayy.livestudio.LOCAL_TRACK_NEXT"
         private const val EXTRA_LOCAL_TRACK_URI = "local_track_uri"
+        private const val EXTRA_QUEUE_TRACK_URIS = "local_track_queue_uris"
         private const val EXTRA_SEEK_POSITION_MS = "local_track_seek_position_ms"
         private const val ACTION_STOP = "com.huydayy.livestudio.CAPTURE_STOP"
         private const val ACTION_SET_GAINS = "com.huydayy.livestudio.CAPTURE_SET_GAINS"
@@ -774,11 +839,16 @@ class PlaybackCaptureService : Service() {
             microphoneGain: Float = 1.0f,
             musicGain: Float = 1.0f,
             pitchSemitones: Float = 0f,
-            dspSettings: AudioDspSettings = AudioDspSettings()
+            dspSettings: AudioDspSettings = AudioDspSettings(),
+            queueUris: List<android.net.Uri> = emptyList()
         ) {
             val intent = Intent(context, PlaybackCaptureService::class.java)
                 .setAction(ACTION_LOCAL_TRACK_START)
                 .putExtra(EXTRA_LOCAL_TRACK_URI, uri.toString())
+                .putStringArrayListExtra(
+                    EXTRA_QUEUE_TRACK_URIS,
+                    ArrayList(queueUris.map { it.toString() })
+                )
                 .putExtra(EXTRA_MIC_GAIN, microphoneGain.coerceIn(0f, 2f))
                 .putExtra(EXTRA_MUSIC_GAIN, musicGain.coerceIn(0f, 2f))
                 .putExtra(EXTRA_PITCH_SEMITONES, pitchSemitones.coerceIn(-12f, 12f))
@@ -797,6 +867,13 @@ class PlaybackCaptureService : Service() {
             context.startService(
                 Intent(context, PlaybackCaptureService::class.java)
                     .setAction(ACTION_LOCAL_TRACK_RESUME)
+            )
+        }
+
+        fun nextLocalTrack(context: Context) {
+            context.startService(
+                Intent(context, PlaybackCaptureService::class.java)
+                    .setAction(ACTION_LOCAL_TRACK_NEXT)
             )
         }
 
