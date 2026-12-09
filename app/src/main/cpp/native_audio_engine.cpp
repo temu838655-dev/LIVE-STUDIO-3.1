@@ -156,7 +156,7 @@ public:
         constexpr uint64_t kMaxCallbackFrames = 4096;
         const float micGain = microphoneGainMilli_.load(std::memory_order_relaxed) * 0.001f;
         const float musicGain = musicGainMilli_.load(std::memory_order_relaxed) * 0.001f;
-        const bool dspEnabled = dspEnabled_.load(std::memory_order_relaxed) != 0;
+        const bool dspEnabled = dspEnabled_.load(std::memory_order_acquire) != 0;
         const float lowGain = dspLowGainMilli_.load(std::memory_order_relaxed) * 0.001f;
         const float midGain = dspMidGainMilli_.load(std::memory_order_relaxed) * 0.001f;
         const float highGain = dspHighGainMilli_.load(std::memory_order_relaxed) * 0.001f;
