@@ -63,6 +63,7 @@ class PlaybackCaptureService : Service() {
     @Volatile private var recordingWorker: Thread? = null
     private var requestedMicrophoneGain = 1.0f
     private var requestedMusicGain = 1.0f
+    private var requestedPitchSemitones = 0f
     private var requestedDspSettings = AudioDspSettings()
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -87,6 +88,11 @@ class PlaybackCaptureService : Service() {
             requestedMicrophoneGain = microphoneGain.coerceIn(0f, 2f)
             requestedMusicGain = musicGain.coerceIn(0f, 2f)
             mixer?.setGains(requestedMicrophoneGain, requestedMusicGain)
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_SET_PITCH) {
+            requestedPitchSemitones = intent.getFloatExtra(EXTRA_PITCH_SEMITONES, 0f).coerceIn(-12f, 12f)
+            mixer?.setPitchSemitones(requestedPitchSemitones)
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_SET_DSP) {
@@ -187,6 +193,7 @@ class PlaybackCaptureService : Service() {
             "Không khởi động được Oboe mixer (mã lỗi $nativeResult)"
         }
         nativeMixer.setGains(requestedMicrophoneGain, requestedMusicGain)
+        nativeMixer.setPitchSemitones(requestedPitchSemitones)
         nativeMixer.setDspSettings(requestedDspSettings)
         mixer = nativeMixer
 
@@ -432,6 +439,7 @@ class PlaybackCaptureService : Service() {
         private const val ACTION_STOP = "com.huydayy.livestudio.CAPTURE_STOP"
         private const val ACTION_SET_GAINS = "com.huydayy.livestudio.CAPTURE_SET_GAINS"
         private const val ACTION_SET_DSP = "com.huydayy.livestudio.CAPTURE_SET_DSP"
+        private const val ACTION_SET_PITCH = "com.huydayy.livestudio.CAPTURE_SET_PITCH"
         private const val ACTION_RECORD_START = "com.huydayy.livestudio.CAPTURE_RECORD_START"
         private const val ACTION_RECORD_STOP = "com.huydayy.livestudio.CAPTURE_RECORD_STOP"
         private const val EXTRA_DSP_ENABLED = "mixer_dsp_enabled"
@@ -447,6 +455,7 @@ class PlaybackCaptureService : Service() {
         private const val EXTRA_DSP_ECHO_DELAY = "mixer_dsp_echo_delay"
         private const val EXTRA_MIC_GAIN = "mixer_microphone_gain"
         private const val EXTRA_MUSIC_GAIN = "mixer_music_gain"
+        private const val EXTRA_PITCH_SEMITONES = "mixer_pitch_semitones"
         private const val EXTRA_RESULT_CODE = "projection_result_code"
         private const val EXTRA_RESULT_DATA = "projection_result_data"
         private const val SAMPLE_RATE = 48_000
@@ -507,6 +516,14 @@ class PlaybackCaptureService : Service() {
                     .setAction(ACTION_SET_GAINS)
                     .putExtra(EXTRA_MIC_GAIN, microphoneGain.coerceIn(0f, 2f))
                     .putExtra(EXTRA_MUSIC_GAIN, musicGain.coerceIn(0f, 2f))
+            )
+        }
+
+        fun setPitchSemitones(context: Context, semitones: Float) {
+            context.startService(
+                Intent(context, PlaybackCaptureService::class.java)
+                    .setAction(ACTION_SET_PITCH)
+                    .putExtra(EXTRA_PITCH_SEMITONES, semitones.coerceIn(-12f, 12f))
             )
         }
 
