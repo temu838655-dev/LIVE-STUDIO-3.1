@@ -39,6 +39,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -134,8 +135,9 @@ class MainActivity : ComponentActivity() {
                 onDispose { monitorEngine.stop() }
             }
 
-            DisposableEffect(mediaPlayer) {
-                onDispose { mediaPlayer?.release() }
+            val latestMediaPlayer by rememberUpdatedState(mediaPlayer)
+            DisposableEffect(Unit) {
+                onDispose { latestMediaPlayer?.release() }
             }
 
             MaterialTheme(
@@ -166,20 +168,23 @@ class MainActivity : ComponentActivity() {
                         playingRecordingName = playingRecordingName,
                         onRefreshRecordings = { recordings = listStudioRecordings() },
                         onPlayRecording = { file ->
+                            var candidate: MediaPlayer? = null
                             try {
                                 mediaPlayer?.release()
-                                val player = MediaPlayer()
-                                player.setDataSource(file.absolutePath)
-                                player.setOnCompletionListener {
+                                mediaPlayer = null
+                                candidate = MediaPlayer()
+                                candidate.setDataSource(file.absolutePath)
+                                candidate.setOnCompletionListener { completedPlayer ->
+                                    completedPlayer.release()
                                     playingRecordingName = null
                                     mediaPlayer = null
                                 }
-                                player.prepare()
-                                player.start()
-                                mediaPlayer = player
+                                candidate.prepare()
+                                candidate.start()
+                                mediaPlayer = candidate
                                 playingRecordingName = file.name
                             } catch (error: Exception) {
-                                mediaPlayer?.release()
+                                candidate?.release()
                                 mediaPlayer = null
                                 playingRecordingName = null
                                 PlaybackCaptureStatus.updateRecording(
@@ -189,8 +194,10 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         onStopRecordingPlayback = {
-                            mediaPlayer?.stop()
-                            mediaPlayer?.release()
+                            mediaPlayer?.let { player ->
+                                try { player.stop() } catch (_: IllegalStateException) { }
+                                player.release()
+                            }
                             mediaPlayer = null
                             playingRecordingName = null
                         },
