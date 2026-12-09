@@ -29,7 +29,9 @@ internal class MediaCodecTrackDecoder(
         shouldContinue: () -> Boolean,
         onFormat: (PcmFormat) -> Unit,
         onPcm: (ShortArray, PcmFormat) -> Unit,
-        onProgress: (positionMs: Long, durationMs: Long) -> Unit = { _, _ -> }
+        onProgress: (positionMs: Long, durationMs: Long) -> Unit = { _, _ -> },
+        takeSeekRequest: () -> Long? = { null },
+        onSeekApplied: (positionMs: Long) -> Unit = {}
     ) {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
@@ -68,11 +70,23 @@ internal class MediaCodecTrackDecoder(
             val info = MediaCodec.BufferInfo()
             var inputEnded = false
             var outputEnded = false
+            var pendingSeekTargetUs: Long? = null
             var outputFormat = codec.outputFormat
             var pcmFormat = readPcmFormat(outputFormat)
             onFormat(pcmFormat)
 
             while (!outputEnded && shouldContinue()) {
+                val seekPositionMs = takeSeekRequest()
+                if (seekPositionMs != null) {
+                    val targetUs = seekPositionMs.coerceAtLeast(0L) * 1_000L
+                    extractor.seekTo(targetUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                    codec.flush()
+                    inputEnded = false
+                    outputEnded = false
+                    pendingSeekTargetUs = targetUs
+                    onSeekApplied(seekPositionMs)
+                }
+
                 if (!inputEnded) {
                     val inputIndex = codec.dequeueInputBuffer(TIMEOUT_US)
                     if (inputIndex >= 0) {
@@ -105,7 +119,11 @@ internal class MediaCodecTrackDecoder(
                     MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED -> Unit
                     else -> if (outputIndex >= 0) {
                         try {
-                            if (info.size > 0) {
+                            if (info.size > 0 &&
+                                (pendingSeekTargetUs == null ||
+                                    info.presentationTimeUs >= pendingSeekTargetUs!!)
+                            ) {
+                                if (pendingSeekTargetUs != null) pendingSeekTargetUs = null
                                 val outputBuffer = checkNotNull(codec.getOutputBuffer(outputIndex)) {
                                     "Decoder không cấp output buffer"
                                 }
