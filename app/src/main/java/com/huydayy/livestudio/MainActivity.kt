@@ -91,9 +91,23 @@ class MainActivity : ComponentActivity() {
             var microphoneGain by remember { mutableStateOf(1.0f) }
             var musicGain by remember { mutableStateOf(1.0f) }
             var pitchSemitones by remember { mutableStateOf(0f) }
-            var selectedTrackUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
-            var selectedTrackNames by remember { mutableStateOf<List<String>>(emptyList()) }
-            var selectedTrackSizes by remember { mutableStateOf<List<Long?>>(emptyList()) }
+            // Keep playlist metadata through Activity recreation (rotation/process state restore).
+            // URI read grants are persisted when the picker returns each document.
+            var selectedTrackUriStrings by rememberSaveable {
+                mutableStateOf<List<String>>(emptyList())
+            }
+            var selectedTrackNames by rememberSaveable {
+                mutableStateOf<List<String>>(emptyList())
+            }
+            var selectedTrackSizeStrings by rememberSaveable {
+                mutableStateOf<List<String>>(emptyList())
+            }
+            val selectedTrackUris = remember(selectedTrackUriStrings) {
+                selectedTrackUriStrings.map(Uri::parse)
+            }
+            val selectedTrackSizes = remember(selectedTrackSizeStrings) {
+                selectedTrackSizeStrings.map { value -> value.toLongOrNull() }
+            }
             var recordings by remember { mutableStateOf(listStudioRecordings()) }
             var playingRecordingName by remember { mutableStateOf<String?>(null) }
             var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
@@ -143,9 +157,9 @@ class MainActivity : ComponentActivity() {
                         names += displayName
                         sizes += fileSize
                     }
-                    selectedTrackUris = uris
+                    selectedTrackUriStrings = uris.map(Uri::toString)
                     selectedTrackNames = names
-                    selectedTrackSizes = sizes
+                    selectedTrackSizeStrings = sizes.map { it?.toString().orEmpty() }
                 }
             }
 
