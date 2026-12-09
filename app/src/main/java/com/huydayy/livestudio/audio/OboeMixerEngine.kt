@@ -29,6 +29,18 @@ class OboeMixerEngine : AutoCloseable {
     }
 
     @Synchronized
+    fun setDspSettings(settings: AudioDspSettings) {
+        if (handle != 0L) {
+            nativeSetDspSettings(
+                handle, settings.enabled, settings.lowGainDb, settings.midGainDb,
+                settings.highGainDb, settings.gateThresholdDb,
+                settings.compressorThresholdDb, settings.compressorRatio,
+                settings.deEsserAmount
+            )
+        }
+    }
+
+    @Synchronized
     fun pushPlaybackPcm16(interleavedStereo: ShortArray, sampleCount: Int = interleavedStereo.size): Int {
         if (handle == 0L || sampleCount <= 0) return 0
         return nativePushPlaybackPcm16(handle, interleavedStereo, sampleCount)
@@ -46,6 +58,17 @@ class OboeMixerEngine : AutoCloseable {
     private external fun nativeStart(handle: Long): Int
     private external fun nativeStop(handle: Long)
     private external fun nativeSetGains(handle: Long, microphone: Float, music: Float)
+    private external fun nativeSetDspSettings(
+        handle: Long,
+        enabled: Boolean,
+        lowDb: Float,
+        midDb: Float,
+        highDb: Float,
+        gateDb: Float,
+        compressorDb: Float,
+        ratio: Float,
+        deEsser: Float
+    )
     private external fun nativePushPlaybackPcm16(
         handle: Long,
         pcm: ShortArray,
