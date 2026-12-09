@@ -1138,7 +1138,7 @@ private fun LocalTrackPickerCard(
                 )
             }
             Text(
-                "Chọn nhiều file để tạo playlist. Có thể quay lại tối đa 50 bài đã phát hoặc bỏ qua bài; playlist tự chạy tiếp khi hết bài. Bộ giải mã chuyển bài trên cùng Oboe mixer nên microphone không phải khởi động lại. Dùng tai nghe để hạn chế hú/rít."
+                "Chọn nhiều file để tạo playlist. Có thể quay lại tối đa 50 bài đã phát hoặc bỏ qua bài; playlist tự chạy tiếp khi hết bài. Bộ giải mã chuyển bài trên cùng Oboe mixer nên microphone không phải khởi động lại. Dùng tai nghe để hạn chế hú/rít.",
                 color = StudioMuted,
                 fontSize = 10.sp
             )
