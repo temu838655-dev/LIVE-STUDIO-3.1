@@ -42,6 +42,17 @@ class OboeMixerEngine : AutoCloseable {
     }
 
     @Synchronized
+    fun setRecordingEnabled(enabled: Boolean) {
+        if (handle != 0L) nativeSetRecordingEnabled(handle, enabled)
+    }
+
+    @Synchronized
+    fun readRecordedMaster(destination: FloatArray, maxSamples: Int = destination.size): Int {
+        if (handle == 0L || maxSamples <= 0) return 0
+        return nativeReadRecordedMaster(handle, destination, maxSamples.coerceAtMost(destination.size))
+    }
+
+    @Synchronized
     fun pushPlaybackPcm16(interleavedStereo: ShortArray, sampleCount: Int = interleavedStereo.size): Int {
         if (handle == 0L || sampleCount <= 0) return 0
         return nativePushPlaybackPcm16(handle, interleavedStereo, sampleCount)
@@ -73,6 +84,12 @@ class OboeMixerEngine : AutoCloseable {
         reverbMix: Float,
         echoDelayMs: Float
     )
+    private external fun nativeSetRecordingEnabled(handle: Long, enabled: Boolean)
+    private external fun nativeReadRecordedMaster(
+        handle: Long,
+        destination: FloatArray,
+        maxSamples: Int
+    ): Int
     private external fun nativePushPlaybackPcm16(
         handle: Long,
         pcm: ShortArray,
