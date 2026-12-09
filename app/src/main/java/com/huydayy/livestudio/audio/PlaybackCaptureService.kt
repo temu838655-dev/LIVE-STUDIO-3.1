@@ -374,7 +374,7 @@ class PlaybackCaptureService : Service() {
         currentMixer?.setRecordingEnabled(false)
         val thread = recordingWorker
         if (thread != null && thread !== Thread.currentThread()) {
-            try { thread.join(4_000) } catch (_: InterruptedException) {
+            try { thread.join() } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             }
         }
