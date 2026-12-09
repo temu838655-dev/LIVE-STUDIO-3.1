@@ -49,6 +49,9 @@ class PlaybackCaptureService : Service() {
     @Volatile private var recorder: AudioRecord? = null
     @Volatile private var worker: Thread? = null
     @Volatile private var projection: MediaProjection? = null
+    @Volatile private var mixer: OboeMixerEngine? = null
+    private var requestedMicrophoneGain = 1.0f
+    private var requestedMusicGain = 1.0f
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -58,6 +61,16 @@ class PlaybackCaptureService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_SET_GAINS) {
+            val microphoneGain = intent.getFloatExtra(EXTRA_MIC_GAIN, requestedMicrophoneGain)
+            val musicGain = intent.getFloatExtra(EXTRA_MUSIC_GAIN, requestedMusicGain)
+            requestedMicrophoneGain = microphoneGain.coerceIn(0f, 2f)
+            requestedMusicGain = musicGain.coerceIn(0f, 2f)
+            mixer?.setGains(requestedMicrophoneGain, requestedMusicGain)
+            return START_NOT_STICKY
+        }
+        requestedMicrophoneGain = intent?.getFloatExtra(EXTRA_MIC_GAIN, 1.0f) ?: 1.0f
+        requestedMusicGain = intent?.getFloatExtra(EXTRA_MUSIC_GAIN, 1.0f) ?: 1.0f
 
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
         val resultData = if (Build.VERSION.SDK_INT >= 33) {
@@ -141,6 +154,15 @@ class PlaybackCaptureService : Service() {
             "Không khởi tạo được playback AudioRecord"
         }
 
+        val nativeMixer = OboeMixerEngine()
+        val nativeResult = nativeMixer.start()
+        check(nativeResult == 0) {
+            nativeMixer.close()
+            "Không khởi động được Oboe mixer (mã lỗi $nativeResult)"
+        }
+        nativeMixer.setGains(requestedMicrophoneGain, requestedMusicGain)
+        mixer = nativeMixer
+
         projection = mediaProjection
         mediaProjection.registerCallback(
             object : MediaProjection.Callback() {
@@ -161,12 +183,15 @@ class PlaybackCaptureService : Service() {
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
             val samples = ShortArray(FRAMES_PER_READ * CHANNELS)
             var lastReport = 0L
+            var droppedSamples = 0L
             try {
                 while (running) {
                     val count = audioRecord.read(
                         samples, 0, samples.size, AudioRecord.READ_BLOCKING
                     )
                     if (count > 0) {
+                        val accepted = mixer?.pushPlaybackPcm16(samples, count) ?: 0
+                        droppedSamples += (count - accepted).coerceAtLeast(0)
                         var sumSquares = 0.0
                         var peak = 0
                         for (index in 0 until count) {
@@ -186,7 +211,7 @@ class PlaybackCaptureService : Service() {
                             val signal = if (peak > 0) "Có tín hiệu" else "Chưa có tín hiệu"
                             PlaybackCaptureStatus.update(
                                 true,
-                                "$signal • RMS ${"%.1f".format(dbfs)} dBFS • Peak $peak"
+                                "$signal • RMS ${"%.1f".format(dbfs)} dBFS • Peak $peak • Drop $droppedSamples"
                             )
                             lastReport = now
                         }
@@ -224,6 +249,9 @@ class PlaybackCaptureService : Service() {
             }
         }
         releaseRecorder()
+        val currentMixer = mixer
+        mixer = null
+        try { currentMixer?.close() } catch (_: Exception) { }
         val currentProjection = projection
         projection = null
         if (stopProjection) {
@@ -274,6 +302,9 @@ class PlaybackCaptureService : Service() {
         private const val NOTIFICATION_ID = 3102
         private const val ACTION_START = "com.huydayy.livestudio.CAPTURE_START"
         private const val ACTION_STOP = "com.huydayy.livestudio.CAPTURE_STOP"
+        private const val ACTION_SET_GAINS = "com.huydayy.livestudio.CAPTURE_SET_GAINS"
+        private const val EXTRA_MIC_GAIN = "mixer_microphone_gain"
+        private const val EXTRA_MUSIC_GAIN = "mixer_music_gain"
         private const val EXTRA_RESULT_CODE = "projection_result_code"
         private const val EXTRA_RESULT_DATA = "projection_result_data"
         private const val SAMPLE_RATE = 48_000
@@ -281,12 +312,29 @@ class PlaybackCaptureService : Service() {
         private const val FRAMES_PER_READ = 480
         private const val REPORT_INTERVAL_MS = 500L
 
-        fun start(context: Context, resultCode: Int, data: Intent) {
+        fun start(
+            context: Context,
+            resultCode: Int,
+            data: Intent,
+            microphoneGain: Float = 1.0f,
+            musicGain: Float = 1.0f
+        ) {
             val intent = Intent(context, PlaybackCaptureService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_RESULT_CODE, resultCode)
                 .putExtra(EXTRA_RESULT_DATA, data)
+                .putExtra(EXTRA_MIC_GAIN, microphoneGain)
+                .putExtra(EXTRA_MUSIC_GAIN, musicGain)
             ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun setMixerGains(context: Context, microphoneGain: Float, musicGain: Float) {
+            context.startService(
+                Intent(context, PlaybackCaptureService::class.java)
+                    .setAction(ACTION_SET_GAINS)
+                    .putExtra(EXTRA_MIC_GAIN, microphoneGain.coerceIn(0f, 2f))
+                    .putExtra(EXTRA_MUSIC_GAIN, musicGain.coerceIn(0f, 2f))
+            )
         }
 
         fun stop(context: Context) {
