@@ -440,7 +440,7 @@ class PlaybackCaptureService : Service() {
             try { currentProjection?.stop() } catch (_: Exception) { }
         }
         if (updateStatus) {
-            PlaybackCaptureStatus.update(false, "Đã dừng thu âm thanh hệ thống")
+            PlaybackCaptureStatus.update(false, "Đã dừng audio engine")
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
     }
