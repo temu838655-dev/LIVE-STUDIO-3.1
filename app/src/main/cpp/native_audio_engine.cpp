@@ -206,7 +206,14 @@ public:
         if (recordingEnabled_.load(std::memory_order_acquire)) {
             recordingWriters_.fetch_add(1, std::memory_order_acq_rel);
             if (recordingEnabled_.load(std::memory_order_acquire)) {
-                recordingRing_.write(output, totalFrames * kOutputChannels);
+                const uint64_t requestedSamples = totalFrames * kOutputChannels;
+                const uint64_t acceptedSamples = recordingRing_.write(output, requestedSamples);
+                if (acceptedSamples < requestedSamples) {
+                    recordingDroppedSamples_.fetch_add(
+                        static_cast<uint32_t>(requestedSamples - acceptedSamples),
+                        std::memory_order_relaxed
+                    );
+                }
             }
             recordingWriters_.fetch_sub(1, std::memory_order_release);
         }
@@ -224,11 +231,16 @@ public:
             return;
         }
         recordingRing_.reset();
+        recordingDroppedSamples_.store(0, std::memory_order_relaxed);
         recordingEnabled_.store(true, std::memory_order_release);
     }
 
     uint64_t readRecordedMaster(float* destination, uint64_t sampleCount) noexcept {
         return recordingRing_.read(destination, sampleCount);
+    }
+
+    uint32_t getRecordingDroppedSamples() const noexcept {
+        return recordingDroppedSamples_.load(std::memory_order_relaxed);
     }
 
     void pushMicrophone(const float* samples, uint64_t frames) noexcept {
@@ -390,6 +402,7 @@ private:
     FloatRingBuffer<1u << 18> recordingRing_;
     std::atomic<int32_t> recordingEnabled_{0};
     std::atomic<int32_t> recordingWriters_{0};
+    std::atomic<uint32_t> recordingDroppedSamples_{0};
     std::array<float, 4096> microphoneScratch_{};
     std::array<float, 8192> playbackScratch_{};
     // Integer atomics are guaranteed lock-free on the supported 32-bit and
@@ -501,6 +514,14 @@ Java_com_huydayy_livestudio_audio_OboeMixerEngine_nativeSetRecordingEnabled(
     if (StudioMixer* mixer = fromHandle(handle)) {
         mixer->setRecordingEnabled(enabled == JNI_TRUE);
     }
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_huydayy_livestudio_audio_OboeMixerEngine_nativeGetRecordingDroppedSamples(
+    JNIEnv* /*env*/, jobject /*thiz*/, jlong handle
+) {
+    StudioMixer* mixer = fromHandle(handle);
+    return mixer == nullptr ? 0 : static_cast<jint>(mixer->getRecordingDroppedSamples());
 }
 
 extern "C" JNIEXPORT jint JNICALL
