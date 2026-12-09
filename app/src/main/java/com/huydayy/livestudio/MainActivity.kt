@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.huydayy.livestudio.audio.AudioDeviceMonitor
 import com.huydayy.livestudio.audio.AudioDspSettings
+import com.huydayy.livestudio.audio.AudioDspPresets
 import com.huydayy.livestudio.audio.AudioMonitorEngine
 import com.huydayy.livestudio.audio.StudioAudioDevice
 
@@ -280,6 +281,30 @@ private fun DspControlCard(
                     checked = settings.enabled,
                     onCheckedChange = { onSettingsChange(settings.copy(enabled = it)) }
                 )
+            }
+            Text(
+                "VOICE PRESETS",
+                color = StudioMuted,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AudioDspPresets.all.forEach { preset ->
+                    Button(
+                        modifier = Modifier.weight(1f),
+                        onClick = { onSettingsChange(preset.settings) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = StudioBackground,
+                            contentColor = StudioMint
+                        )
+                    ) {
+                        Text(preset.title, fontSize = 11.sp, maxLines = 1)
+                    }
+                }
             }
             DspSlider("LOW / BASS", settings.lowGainDb) {
                 onSettingsChange(settings.copy(lowGainDb = it))
