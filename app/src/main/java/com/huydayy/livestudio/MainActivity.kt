@@ -1025,7 +1025,6 @@ private fun LocalTrackPickerCard(
                 )
             }
             if (isPlaying && durationMs > 0L) {
-                val progress = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
                 Slider(
                     value = seekDraftMs.coerceIn(0f, durationMs.toFloat()),
                     onValueChange = {
