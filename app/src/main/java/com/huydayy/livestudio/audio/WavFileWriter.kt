@@ -8,12 +8,13 @@ import java.io.RandomAccessFile
  * All file I/O is called from the dedicated recording worker, never Oboe's callback.
  */
 internal class WavFileWriter(private val file: File) : AutoCloseable {
-    private val output = RandomAccessFile(file, "rw")
+    private lateinit var output: RandomAccessFile
     private var dataBytes = 0L
     private var closed = false
 
     init {
         file.parentFile?.mkdirs()
+        output = RandomAccessFile(file, "rw")
         output.setLength(0L)
         writeHeader(0L)
     }
