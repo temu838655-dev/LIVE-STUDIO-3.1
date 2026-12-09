@@ -428,7 +428,7 @@ class PlaybackCaptureService : Service() {
                 worker = null
                 stopSelf()
             }
-        }
+        }, "LiveStudio-LocalTrack").apply { start() }
     }
 
     /**
@@ -441,7 +441,10 @@ class PlaybackCaptureService : Service() {
         samples: ShortArray
     ) {
         var offset = 0
-        while (offset < samples.size && running && pendingSeekPositionMs.get() == null) {
+        while (
+            offset < samples.size && running &&
+            pendingSeekPositionMs.get() == null && !pendingNextTrack.get()
+        ) {
             val end = (offset + 2048).coerceAtMost(samples.size)
             val chunk = samples.copyOfRange(offset, end)
             val accepted = targetMixer.pushPlaybackPcm16(chunk, chunk.size)
