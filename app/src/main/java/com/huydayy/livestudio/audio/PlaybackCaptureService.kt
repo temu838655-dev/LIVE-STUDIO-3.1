@@ -396,7 +396,12 @@ class PlaybackCaptureService : Service() {
                         PlaybackCaptureStatus.updateTrackIndex(nextTrackIndex)
                         PlaybackCaptureStatus.updateLocalTrack(
                             true,
-                            if (skipRequested) "Đang chuyển sang bài tiếp theo" else "Đang tự động phát bài tiếp theo"
+                            when {
+                                localTrackPaused -> "Đã chuyển bài • nhạc vẫn tạm dừng"
+                                skipRequested -> "Đang chuyển sang bài tiếp theo"
+                                else -> "Đang tự động phát bài tiếp theo"
+                            },
+                            pausedNow = localTrackPaused
                         )
                         currentUri = nextUri
                     } else {
