@@ -61,7 +61,7 @@ class AudioDspProcessorTest {
 
     @Test
     fun noiseGateReducesSignalBelowConfiguredThreshold() {
-        val input = ShortArray(2_000) { 120 }
+        val input = ShortArray(12_000) { 120 }
         val processor = AudioDspProcessor()
         processor.settings = AudioDspSettings(
             enabled = true,
