@@ -2,7 +2,10 @@ package com.huydayy.livestudio
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.Intent
+import android.media.MediaPlayer
 import android.media.projection.MediaProjectionManager
+import java.io.File
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -44,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.huydayy.livestudio.audio.AudioDeviceMonitor
 import com.huydayy.livestudio.audio.AudioDspSettings
 import com.huydayy.livestudio.audio.AudioDspPresets
@@ -59,6 +63,16 @@ private val StudioMint = Color(0xFF39D6B0)
 private val StudioMuted = Color(0xFF9AA8BD)
 
 class MainActivity : ComponentActivity() {
+    private fun listStudioRecordings(): List<File> {
+        val directory = getExternalFilesDir(android.os.Environment.DIRECTORY_MUSIC)
+            ?.let { File(it, "LiveStudio") }
+            ?: File(filesDir, "Music/LiveStudio")
+        return directory.listFiles()
+            ?.filter { it.isFile && it.extension.equals("wav", ignoreCase = true) }
+            ?.sortedByDescending { it.lastModified() }
+            ?: emptyList()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val deviceMonitor = AudioDeviceMonitor(this)
@@ -70,6 +84,9 @@ class MainActivity : ComponentActivity() {
             var dspSettings by remember { mutableStateOf(AudioDspSettings()) }
             var microphoneGain by remember { mutableStateOf(1.0f) }
             var musicGain by remember { mutableStateOf(1.0f) }
+            var recordings by remember { mutableStateOf(listStudioRecordings()) }
+            var playingRecordingName by remember { mutableStateOf<String?>(null) }
+            var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
             var devices by remember { mutableStateOf(deviceMonitor.readDevices()) }
             var microphonePermission by remember {
                 mutableStateOf(
@@ -117,6 +134,10 @@ class MainActivity : ComponentActivity() {
                 onDispose { monitorEngine.stop() }
             }
 
+            DisposableEffect(mediaPlayer) {
+                onDispose { mediaPlayer?.release() }
+            }
+
             MaterialTheme(
                 colorScheme = darkColorScheme(
                     primary = StudioBlue,
@@ -141,6 +162,58 @@ class MainActivity : ComponentActivity() {
                         playbackCaptureActive = PlaybackCaptureStatus.active,
                         recordingStatus = PlaybackCaptureStatus.recordingMessage,
                         recordingActive = PlaybackCaptureStatus.recordingActive,
+                        recordings = recordings,
+                        playingRecordingName = playingRecordingName,
+                        onRefreshRecordings = { recordings = listStudioRecordings() },
+                        onPlayRecording = { file ->
+                            try {
+                                mediaPlayer?.release()
+                                val player = MediaPlayer()
+                                player.setDataSource(file.absolutePath)
+                                player.setOnCompletionListener {
+                                    playingRecordingName = null
+                                    mediaPlayer = null
+                                }
+                                player.prepare()
+                                player.start()
+                                mediaPlayer = player
+                                playingRecordingName = file.name
+                            } catch (error: Exception) {
+                                mediaPlayer?.release()
+                                mediaPlayer = null
+                                playingRecordingName = null
+                                PlaybackCaptureStatus.updateRecording(
+                                    false,
+                                    "Không phát được WAV: ${error.message ?: "lỗi không xác định"}"
+                                )
+                            }
+                        },
+                        onStopRecordingPlayback = {
+                            mediaPlayer?.stop()
+                            mediaPlayer?.release()
+                            mediaPlayer = null
+                            playingRecordingName = null
+                        },
+                        onShareRecording = { file ->
+                            try {
+                                val uri = FileProvider.getUriForFile(
+                                    this@MainActivity,
+                                    "${packageName}.fileprovider",
+                                    file
+                                )
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "audio/wav"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                startActivity(Intent.createChooser(shareIntent, "Chia sẻ bản thu WAV"))
+                            } catch (error: Exception) {
+                                PlaybackCaptureStatus.updateRecording(
+                                    false,
+                                    "Không chia sẻ được file: ${error.message ?: "lỗi"}"
+                                )
+                            }
+                        },
                         microphoneGain = microphoneGain,
                         musicGain = musicGain,
                         onMixerGainsChange = { mic, music ->
@@ -227,6 +300,12 @@ private fun StudioDashboard(
     playbackCaptureActive: Boolean,
     recordingStatus: String,
     recordingActive: Boolean,
+    recordings: List<File>,
+    playingRecordingName: String?,
+    onRefreshRecordings: () -> Unit,
+    onPlayRecording: (File) -> Unit,
+    onStopRecordingPlayback: () -> Unit,
+    onShareRecording: (File) -> Unit,
     microphoneGain: Float,
     musicGain: Float,
     onMixerGainsChange: (Float, Float) -> Unit,
@@ -386,6 +465,14 @@ private fun StudioDashboard(
                     recordingStatus,
                     color = if (recordingActive) StudioMint else StudioMuted,
                     fontSize = 10.sp
+                )
+                RecordingLibraryCard(
+                    recordings = recordings,
+                    playingRecordingName = playingRecordingName,
+                    onRefresh = onRefreshRecordings,
+                    onPlay = onPlayRecording,
+                    onStop = onStopRecordingPlayback,
+                    onShare = onShareRecording
                 )
                 DspSlider(
                     label = "MICROPHONE / MIC",
@@ -550,6 +637,114 @@ private fun DspControlCard(
                 color = if (settings.enabled) StudioMint else StudioMuted,
                 fontSize = 11.sp
             )
+        }
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun RecordingLibraryCard(
+    recordings: List<File>,
+    playingRecordingName: String?,
+    onRefresh: () -> Unit,
+    onPlay: (File) -> Unit,
+    onStop: () -> Unit,
+    onShare: (File) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "THƯ VIỆN BẢN THU WAV",
+                color = StudioMint,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Button(
+                onClick = onRefresh,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = StudioBackground,
+                    contentColor = StudioMint
+                )
+            ) {
+                Text("LÀM MỚI", fontSize = 10.sp)
+            }
+        }
+        if (recordings.isEmpty()) {
+            Text(
+                "Chưa có bản thu. Sau khi dừng thu, nhấn LÀM MỚI để tải danh sách.",
+                color = StudioMuted,
+                fontSize = 11.sp
+            )
+        } else {
+            if (playingRecordingName != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "ĐANG PHÁT: $playingRecordingName",
+                        color = StudioMint,
+                        fontSize = 10.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = onStop,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFB94B58),
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Text("DỪNG", fontSize = 10.sp)
+                    }
+                }
+            }
+            recordings.take(8).forEach { file ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(StudioBackground, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            file.nameWithoutExtension,
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                        Text(
+                            "${String.format(java.util.Locale.US, "%.1f", file.length() / 1_048_576f)} MB",
+                            color = StudioMuted,
+                            fontSize = 9.sp
+                        )
+                    }
+                    Button(
+                        onClick = { if (playingRecordingName == file.name) onStop() else onPlay(file) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = StudioBlue,
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Text(if (playingRecordingName == file.name) "STOP" else "PLAY", fontSize = 9.sp)
+                    }
+                    Button(
+                        onClick = { onShare(file) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = StudioSurface,
+                            contentColor = StudioMint
+                        )
+                    ) {
+                        Text("SHARE", fontSize = 9.sp)
+                    }
+                }
+            }
         }
     }
 }
