@@ -126,12 +126,12 @@ internal class Pcm16StereoResampler(
 
     private fun toPcm16(value: Float): Short {
         val bounded = value.coerceIn(-1.0f, 1.0f)
-        return (bounded * PCM_MAX).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        return (bounded * PCM_SCALE).toInt()
+            .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
     }
 
     private companion object {
         const val OUTPUT_SAMPLE_RATE = 48_000
         const val PCM_SCALE = 32768.0f
-        const val PCM_MAX = 32767.0f
     }
 }
