@@ -139,6 +139,8 @@ class MainActivity : ComponentActivity() {
                         dspSettings = dspSettings,
                         playbackCaptureStatus = PlaybackCaptureStatus.message,
                         playbackCaptureActive = PlaybackCaptureStatus.active,
+                        recordingStatus = PlaybackCaptureStatus.recordingMessage,
+                        recordingActive = PlaybackCaptureStatus.recordingActive,
                         microphoneGain = microphoneGain,
                         musicGain = musicGain,
                         onMixerGainsChange = { mic, music ->
@@ -148,6 +150,13 @@ class MainActivity : ComponentActivity() {
                                 PlaybackCaptureService.setMixerGains(
                                     this@MainActivity, mic, music
                                 )
+                            }
+                        },
+                        onToggleRecording = {
+                            if (PlaybackCaptureStatus.recordingActive) {
+                                PlaybackCaptureService.stopRecording(this@MainActivity)
+                            } else if (PlaybackCaptureStatus.active) {
+                                PlaybackCaptureService.startRecording(this@MainActivity)
                             }
                         },
                         onTogglePlaybackCapture = {
@@ -216,10 +225,13 @@ private fun StudioDashboard(
     dspSettings: AudioDspSettings,
     playbackCaptureStatus: String,
     playbackCaptureActive: Boolean,
+    recordingStatus: String,
+    recordingActive: Boolean,
     microphoneGain: Float,
     musicGain: Float,
     onMixerGainsChange: (Float, Float) -> Unit,
     onTogglePlaybackCapture: () -> Unit,
+    onToggleRecording: () -> Unit,
     onDspSettingsChange: (AudioDspSettings) -> Unit,
     onCheckMicrophone: () -> Unit
 ) {
@@ -347,6 +359,32 @@ private fun StudioDashboard(
                 Text(
                     "PCM hệ thống + microphone đang được trộn qua Oboe. Hãy dùng tai nghe để tránh hú/rít.",
                     color = StudioMuted,
+                    fontSize = 10.sp
+                )
+                Button(
+                    onClick = onToggleRecording,
+                    enabled = playbackCaptureActive,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (recordingActive) Color(0xFFB94B58) else StudioMint,
+                        contentColor = StudioBackground,
+                        disabledContainerColor = StudioSurface,
+                        disabledContentColor = StudioMuted
+                    )
+                ) {
+                    Text(
+                        when {
+                            recordingActive -> "DỪNG THU MASTER WAV"
+                            playbackCaptureActive -> "● BẮT ĐẦU THU MASTER WAV"
+                            else -> "BẬT SYSTEM AUDIO ĐỂ THU WAV"
+                        },
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    recordingStatus,
+                    color = if (recordingActive) StudioMint else StudioMuted,
                     fontSize = 10.sp
                 )
                 DspSlider(
