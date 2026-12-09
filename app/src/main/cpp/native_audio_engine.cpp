@@ -180,8 +180,8 @@ public:
         microphoneRing_.write(samples, frames);
     }
 
-    void pushPlayback(const float* samples, uint64_t sampleCount) noexcept {
-        playbackRing_.write(samples, sampleCount);
+    uint64_t pushPlayback(const float* samples, uint64_t sampleCount) noexcept {
+        return playbackRing_.write(samples, sampleCount);
     }
 
     void setGains(float microphone, float music) noexcept {
@@ -296,8 +296,9 @@ Java_com_huydayy_livestudio_audio_OboeMixerEngine_nativePushPlaybackPcm16(
             converted[static_cast<size_t>(i)] =
                 static_cast<float>(samples[offset + i]) * kPcmScale;
         }
-        mixer->pushPlayback(converted.data(), static_cast<uint64_t>(chunk));
-        accepted += chunk;
+        accepted += static_cast<jint>(
+            mixer->pushPlayback(converted.data(), static_cast<uint64_t>(chunk))
+        );
         offset += chunk;
     }
 
