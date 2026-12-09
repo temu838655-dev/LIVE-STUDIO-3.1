@@ -137,6 +137,8 @@ class MainActivity : ComponentActivity() {
                         onTogglePlaybackCapture = {
                             if (PlaybackCaptureStatus.active) {
                                 PlaybackCaptureService.stop(this@MainActivity)
+                            } else if (!microphonePermission) {
+                                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
                                 val manager = getSystemService(
                                     MEDIA_PROJECTION_SERVICE
