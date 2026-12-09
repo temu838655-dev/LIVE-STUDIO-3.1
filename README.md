@@ -54,7 +54,7 @@ Android mini vocal studio combining live voice processing, karaoke playback and 
 
 **Capture restrictions:** Android playback capture only receives audio when the source app allows capture and its audio usage matches the capture policy. Some apps, protected content and device configurations may return silence or deny capture. This implementation does not extract YouTube streams or bypass DRM/capture policy.
 
-**Important:** The Oboe mixer is an initial routing/mixing foundation, not a finished production audio engine. EQ, gate, compressor, de-esser, echo and reverb are applied to the microphone path in the Oboe callback. WAV master recording, recent-file listing, local playback and share-sheet export are implemented, but still require device-level listening, long-session and file-integrity tests. Independent pitch/time processing, AAC export, project persistence and end-to-end latency measurement remain incomplete. It does not replace the microphone input of YouTube, TikTok or arbitrary third-party apps.
+**Important:** The Oboe mixer is an initial routing/mixing foundation, not a finished production audio engine. EQ, gate, compressor, de-esser, echo and reverb are applied to the microphone path in the Oboe callback. WAV master recording, recent-file listing, local playback and share-sheet export are implemented, but still require device-level listening, long-session and file-integrity tests. Independent backing-track pitch shifting is now wired into the Oboe playback path as an early granular prototype; it is not yet a studio-grade phase-vocoder. AAC export, project persistence and end-to-end latency measurement remain incomplete. It does not replace the microphone input of YouTube, TikTok or arbitrary third-party apps.
 
 ## Technical baseline
 
@@ -79,7 +79,7 @@ The workflow is located at `.github/workflows/android-ci.yml`. It builds a debug
 4. Add reverb/delay buses and measure end-to-end latency on real devices.
 5. In-app karaoke playback, key transpose and harmony.
 6. Validate WAV recording on physical devices; add recording library/share, overrun reporting and long-session recovery.
-7. Independent music pitch shifting, then AAC export and project/preset persistence.
+7. Refine and validate independent music pitch shifting, then AAC export and project/preset persistence.
 8. Mini controls, accessibility, device compatibility and release hardening.
 
 ## Audio compatibility notes
@@ -94,3 +94,11 @@ A connected headset only provides an input when it exposes a microphone endpoint
 - Delay buffers are preallocated with the native mixer; the real-time callback does not allocate memory, acquire locks, log, or call JNI.
 - Echo/reverb are applied to the microphone signal only, before the final soft ceiling; backing-track PCM remains independent.
 - These effects are starter algorithms and require listening tests across wired headsets, USB audio interfaces, and device-specific audio routes before production tuning.
+
+
+### Phase 2D — Backing-track pitch-shift prototype
+
+- Added a backing-track-only semitone control from −12 to +12; microphone pitch is not changed.
+- The native Oboe callback uses a fixed-memory, dual-delay-head granular shifter with complementary cosine crossfades. The pitch ratio is derived from semitones (`2^(semitones/12)`), so the source playback rate is not simply sped up or slowed down.
+- Pitch updates are smoothed in the audio callback; delay storage is preallocated and the callback performs no heap allocation, mutex locking, logging or JNI calls.
+- This first implementation trades transient smearing and a short grain-window latency for low CPU cost. Extreme shifts may sound less transparent than a phase-vocoder or high-quality commercial time-stretch engine. It requires listening, latency-alignment and artifact tests on physical devices before production use.
