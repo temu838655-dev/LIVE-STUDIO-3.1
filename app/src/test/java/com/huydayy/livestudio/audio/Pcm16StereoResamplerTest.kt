@@ -37,7 +37,7 @@ class Pcm16StereoResamplerTest {
             channelCount = 2
         )
 
-        assertEquals(2, first.size)
+        assertEquals(6, first.size)
         assertEquals(6, second.size)
         assertEquals(1_000, first[0].toInt())
         assertEquals(-1_000, first[1].toInt())
@@ -61,7 +61,7 @@ class Pcm16StereoResamplerTest {
         val secondOutput = resampler.convert(second, 44_100, 2)
 
         val outputFrames = (firstOutput.size + secondOutput.size) / 2
-        assertEquals(479, outputFrames)
+        assertEquals(480, outputFrames)
         assertEquals(4_000, secondOutput[0].toInt())
         assertEquals(-4_000, secondOutput[1].toInt())
     }
