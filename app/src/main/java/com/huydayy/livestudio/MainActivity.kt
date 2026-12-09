@@ -32,6 +32,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Slider
@@ -200,6 +201,8 @@ class MainActivity : ComponentActivity() {
                         playbackCaptureActive = PlaybackCaptureStatus.active,
                         localTrackActive = PlaybackCaptureStatus.localTrackActive,
                         localTrackPaused = PlaybackCaptureStatus.localTrackPaused,
+                        localTrackPositionMs = PlaybackCaptureStatus.localTrackPositionMs,
+                        localTrackDurationMs = PlaybackCaptureStatus.localTrackDurationMs,
                         recordingStatus = PlaybackCaptureStatus.recordingMessage,
                         recordingActive = PlaybackCaptureStatus.recordingActive,
                         recordings = recordings,
@@ -406,6 +409,8 @@ private fun StudioDashboard(
     playbackCaptureActive: Boolean,
     localTrackActive: Boolean,
     localTrackPaused: Boolean,
+    localTrackPositionMs: Long,
+    localTrackDurationMs: Long,
     recordingStatus: String,
     recordingActive: Boolean,
     recordings: List<File>,
@@ -511,6 +516,8 @@ private fun StudioDashboard(
             trackSize = selectedTrackSize,
             isPlaying = localTrackActive,
             isPaused = localTrackPaused,
+            positionMs = localTrackPositionMs,
+            durationMs = localTrackDurationMs,
             canPlay = selectedTrackName != null && (!playbackCaptureActive || localTrackActive),
             onChoose = onChooseTrack,
             onPlay = onPlayLocalTrack,
@@ -968,12 +975,21 @@ private fun DeviceList(devices: List<StudioAudioDevice>, emptyText: String) {
     }
 }
 
+private fun formatTrackTime(timeMs: Long): String {
+    val totalSeconds = (timeMs.coerceAtLeast(0L) / 1_000L)
+    val minutes = totalSeconds / 60L
+    val seconds = totalSeconds % 60L
+    return "%d:%02d".format(minutes, seconds)
+}
+
 @androidx.compose.runtime.Composable
 private fun LocalTrackPickerCard(
     trackName: String?,
     trackSize: Long?,
     isPlaying: Boolean,
     isPaused: Boolean,
+    positionMs: Long,
+    durationMs: Long,
     canPlay: Boolean,
     onChoose: () -> Unit,
     onPlay: () -> Unit,
@@ -997,6 +1013,24 @@ private fun LocalTrackPickerCard(
                     color = StudioMuted,
                     fontSize = 10.sp
                 )
+            }
+            if (isPlaying && durationMs > 0L) {
+                val progress = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = StudioMint,
+                    trackColor = Color(0xFF263247)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(formatTrackTime(positionMs), color = StudioMuted, fontSize = 10.sp)
+                    Text(formatTrackTime(durationMs), color = StudioMuted, fontSize = 10.sp)
+                }
+            } else if (isPlaying) {
+                Text("Đang giải mã • thời lượng chưa được cung cấp bởi file", color = StudioMuted, fontSize = 10.sp)
             }
             Button(
                 onClick = onChoose,
