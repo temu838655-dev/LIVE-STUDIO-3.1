@@ -28,7 +28,8 @@ internal class MediaCodecTrackDecoder(
     fun decode(
         shouldContinue: () -> Boolean,
         onFormat: (PcmFormat) -> Unit,
-        onPcm: (ShortArray, PcmFormat) -> Unit
+        onPcm: (ShortArray, PcmFormat) -> Unit,
+        onProgress: (positionMs: Long, durationMs: Long) -> Unit = { _, _ -> }
     ) {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
@@ -51,6 +52,13 @@ internal class MediaCodecTrackDecoder(
             }
 
             extractor.selectTrack(audioTrack)
+            val durationUs = if (inputFormat.containsKey(MediaFormat.KEY_DURATION)) {
+                inputFormat.getLong(MediaFormat.KEY_DURATION).coerceAtLeast(0L)
+            } else {
+                0L
+            }
+            val durationMs = durationUs / 1_000L
+            var lastProgressReportNs = 0L
             val mime = requireNotNull(inputFormat.getString(MediaFormat.KEY_MIME))
             codec = MediaCodec.createDecoderByType(mime)
             codec.configure(inputFormat, null, null, 0)
@@ -105,6 +113,16 @@ internal class MediaCodecTrackDecoder(
                                 outputBuffer.limit(info.offset + info.size)
                                 val pcm = decodePcm16(outputBuffer.slice().order(ByteOrder.nativeOrder()), outputFormat)
                                 if (pcm.isNotEmpty()) onPcm(pcm, pcmFormat)
+                                val nowNs = System.nanoTime()
+                                if (nowNs - lastProgressReportNs >= PROGRESS_INTERVAL_NS ||
+                                    (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+                                ) {
+                                    val positionMs = (info.presentationTimeUs / 1_000L)
+                                        .coerceAtLeast(0L)
+                                        .let { if (durationMs > 0L) it.coerceAtMost(durationMs) else it }
+                                    onProgress(positionMs, durationMs)
+                                    lastProgressReportNs = nowNs
+                                }
                             }
                             if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
                                 outputEnded = true
@@ -167,5 +185,6 @@ internal class MediaCodecTrackDecoder(
 
     private companion object {
         const val TIMEOUT_US = 10_000L
+        const val PROGRESS_INTERVAL_NS = 250_000_000L
     }
 }
