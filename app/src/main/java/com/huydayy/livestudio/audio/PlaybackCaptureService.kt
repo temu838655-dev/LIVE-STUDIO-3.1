@@ -326,7 +326,6 @@ class PlaybackCaptureService : Service() {
             var currentUri: android.net.Uri? = uri
             try {
                 while (running && currentUri != null) {
-                    pendingNextTrack.set(false)
                     var hasDecoderFormat = false
                     var decoderFailure: Exception? = null
                     try {
@@ -385,9 +384,7 @@ class PlaybackCaptureService : Service() {
                     val skipRequested = pendingNextTrack.getAndSet(false)
                     val nextUri = localTrackQueue.poll()?.let(android.net.Uri::parse)
                     if (nextUri != null) {
-                        PlaybackCaptureStatus.updateTrackIndex(
-                            PlaybackCaptureStatus.localTrackIndex + 1
-                        )
+                        val nextTrackIndex = PlaybackCaptureStatus.localTrackIndex + 1
                         if (skipRequested) {
                             nativeMixer.flushPlaybackQueue()
                         } else {
@@ -396,6 +393,7 @@ class PlaybackCaptureService : Service() {
                         resampler.reset()
                         pendingSeekPositionMs.set(null)
                         PlaybackCaptureStatus.resetTrackProgress()
+                        PlaybackCaptureStatus.updateTrackIndex(nextTrackIndex)
                         PlaybackCaptureStatus.updateLocalTrack(
                             true,
                             if (skipRequested) "Đang chuyển sang bài tiếp theo" else "Đang tự động phát bài tiếp theo"
@@ -614,6 +612,8 @@ class PlaybackCaptureService : Service() {
         running = false
         localTrackPaused = false
         pendingSeekPositionMs.set(null)
+        pendingNextTrack.set(false)
+        localTrackQueue.clear()
         try { recorder?.stop() } catch (_: Exception) { }
         val captureThread = worker
         if (captureThread != null && captureThread !== Thread.currentThread()) {
