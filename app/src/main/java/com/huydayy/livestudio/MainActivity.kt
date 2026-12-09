@@ -186,6 +186,9 @@ class MainActivity : ComponentActivity() {
                                 monitorEngine.stop()
                                 monitorActive = false
                                 monitorStatus = "Đã dừng nghe thử"
+                            } else if (PlaybackCaptureStatus.active) {
+                                PlaybackCaptureService.stop(this@MainActivity)
+                                monitorStatus = "Đã dừng Oboe playback — chạm lần nữa để nghe thử microphone"
                             } else {
                                 monitorEngine.start { status ->
                                     monitorStatus = status
@@ -497,7 +500,7 @@ private fun DspSlider(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-            Text("${value.toInt()}${valueSuffix}", color = StudioMint, fontSize = 11.sp)
+            Text(if (valueSuffix == "x") String.format(java.util.Locale.US, "%.2f%s", value, valueSuffix) else "${value.toInt()}${valueSuffix}", color = StudioMint, fontSize = 11.sp)
         }
         Slider(
             value = value,
