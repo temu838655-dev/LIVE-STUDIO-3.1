@@ -48,8 +48,14 @@ class Pcm16StereoResamplerTest {
     @Test
     fun resamples44100HzInputToApproximately48000HzAcrossBuffers() {
         val resampler = Pcm16StereoResampler()
-        val first = ShortArray(220 * 2) { if (it % 2 == 0) 4_000 else -4_000 }
-        val second = ShortArray(221 * 2) { if (it % 2 == 0) 4_000 else -4_000 }
+        val first = ShortArray(220 * 2) { index ->
+            val frame = index / 2
+            if (index % 2 == 0) frame.toShort() else (-frame).toShort()
+        }
+        val second = ShortArray(221 * 2) { index ->
+            val frame = 220 + index / 2
+            if (index % 2 == 0) frame.toShort() else (-frame).toShort()
+        }
 
         val firstOutput = resampler.convert(first, 44_100, 2)
         val secondOutput = resampler.convert(second, 44_100, 2)
