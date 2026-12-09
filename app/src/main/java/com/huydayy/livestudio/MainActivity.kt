@@ -2,6 +2,7 @@ package com.huydayy.livestudio
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -48,6 +49,8 @@ import com.huydayy.livestudio.audio.AudioDspSettings
 import com.huydayy.livestudio.audio.AudioDspPresets
 import com.huydayy.livestudio.audio.AudioMonitorEngine
 import com.huydayy.livestudio.audio.StudioAudioDevice
+import com.huydayy.livestudio.audio.PlaybackCaptureService
+import com.huydayy.livestudio.audio.PlaybackCaptureStatus
 
 private val StudioBackground = Color(0xFF080B14)
 private val StudioSurface = Color(0xFF111827)
@@ -82,6 +85,24 @@ class MainActivity : ComponentActivity() {
                 devices = deviceMonitor.readDevices()
             }
 
+            val playbackCaptureLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.StartActivityForResult()
+            ) { result ->
+                val projectionData = result.data
+                if (result.resultCode == RESULT_OK && projectionData != null) {
+                    PlaybackCaptureService.start(
+                        this@MainActivity,
+                        result.resultCode,
+                        projectionData
+                    )
+                } else {
+                    PlaybackCaptureStatus.update(
+                        false,
+                        "Bạn chưa cấp quyền thu âm thanh hệ thống"
+                    )
+                }
+            }
+
             DisposableEffect(deviceMonitor) {
                 deviceMonitor.start { devices = deviceMonitor.readDevices() }
                 onDispose { deviceMonitor.stop() }
@@ -111,6 +132,25 @@ class MainActivity : ComponentActivity() {
                         monitorStatus = monitorStatus,
                         monitorActive = monitorActive,
                         dspSettings = dspSettings,
+                        playbackCaptureStatus = PlaybackCaptureStatus.message,
+                        playbackCaptureActive = PlaybackCaptureStatus.active,
+                        onTogglePlaybackCapture = {
+                            if (PlaybackCaptureStatus.active) {
+                                PlaybackCaptureService.stop(this@MainActivity)
+                            } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                                val manager = getSystemService(
+                                    MEDIA_PROJECTION_SERVICE
+                                ) as MediaProjectionManager
+                                playbackCaptureLauncher.launch(
+                                    manager.createScreenCaptureIntent()
+                                )
+                            } else {
+                                PlaybackCaptureStatus.update(
+                                    false,
+                                    "Yêu cầu Android 10 trở lên"
+                                )
+                            }
+                        },
                         onDspSettingsChange = { settings ->
                             dspSettings = settings
                             monitorEngine.updateDspSettings(settings)
@@ -143,6 +183,9 @@ private fun StudioDashboard(
     monitorStatus: String,
     monitorActive: Boolean,
     dspSettings: AudioDspSettings,
+    playbackCaptureStatus: String,
+    playbackCaptureActive: Boolean,
+    onTogglePlaybackCapture: () -> Unit,
     onDspSettingsChange: (AudioDspSettings) -> Unit,
     onCheckMicrophone: () -> Unit
 ) {
@@ -227,6 +270,53 @@ private fun StudioDashboard(
             settings = dspSettings,
             onSettingsChange = onDspSettingsChange
         )
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(22.dp),
+            colors = CardDefaults.cardColors(containerColor = StudioSurface)
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    "SYSTEM AUDIO LOOPBACK",
+                    color = StudioMint,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "Thử thu âm thanh MEDIA từ ứng dụng khác khi ứng dụng nguồn cho phép.",
+                    color = StudioMuted,
+                    fontSize = 12.sp
+                )
+                Button(
+                    onClick = onTogglePlaybackCapture,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (playbackCaptureActive) Color(0xFFB94B58) else StudioBlue
+                    )
+                ) {
+                    Text(
+                        if (playbackCaptureActive) "DỪNG SYSTEM CAPTURE"
+                        else "THỬ THU ÂM THANH HỆ THỐNG",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    playbackCaptureStatus,
+                    color = if (playbackCaptureActive) StudioMint else StudioMuted,
+                    fontSize = 11.sp
+                )
+                Text(
+                    "Bản thử nghiệm hiện đo mức PCM (RMS/Peak), chưa đưa tín hiệu vào mixer hoặc ghi file.",
+                    color = StudioMuted,
+                    fontSize = 10.sp
+                )
+            }
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
