@@ -4,7 +4,9 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioFormat
@@ -89,6 +91,7 @@ class PlaybackCaptureService : Service() {
             projection = manager.getMediaProjection(resultCode, resultData)
             startCapture(projection ?: error("MediaProjection không khả dụng"))
         } catch (error: Exception) {
+            stopCapture(updateStatus = false)
             PlaybackCaptureStatus.update(
                 false,
                 "Không thể bắt đầu capture: ${error.message ?: "lỗi không xác định"}"
@@ -104,6 +107,11 @@ class PlaybackCaptureService : Service() {
             error("Playback capture yêu cầu Android 10 trở lên")
         }
         check(!running) { "Playback capture đang chạy" }
+
+        check(
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+        ) { "Quyền microphone đã bị thu hồi; hãy cấp lại quyền RECORD_AUDIO" }
 
         val captureConfig = AudioPlaybackCaptureConfiguration.Builder(mediaProjection)
             .addMatchingUsage(android.media.AudioAttributes.USAGE_MEDIA)
@@ -128,6 +136,7 @@ class PlaybackCaptureService : Service() {
             .setAudioPlaybackCaptureConfig(captureConfig)
             .build()
 
+        recorder = audioRecord
         check(audioRecord.state == AudioRecord.STATE_INITIALIZED) {
             "Không khởi tạo được playback AudioRecord"
         }
@@ -136,14 +145,14 @@ class PlaybackCaptureService : Service() {
         mediaProjection.registerCallback(
             object : MediaProjection.Callback() {
                 override fun onStop() {
-                    stopCapture(stopProjection = false)
+                    stopCapture(stopProjection = false, updateStatus = false)
+                    PlaybackCaptureStatus.update(false, "Quyền thu âm thanh hệ thống đã kết thúc")
                     stopSelf()
                 }
             },
             android.os.Handler(mainLooper)
         )
 
-        recorder = audioRecord
         running = true
         audioRecord.startRecording()
         PlaybackCaptureStatus.update(true, "Đang chờ tín hiệu playback PCM 48 kHz…")
@@ -202,7 +211,10 @@ class PlaybackCaptureService : Service() {
         }
     }
 
-    private fun stopCapture(stopProjection: Boolean = true) {
+    private fun stopCapture(
+        stopProjection: Boolean = true,
+        updateStatus: Boolean = true
+    ) {
         running = false
         try { recorder?.stop() } catch (_: Exception) { }
         val captureThread = worker
@@ -217,7 +229,9 @@ class PlaybackCaptureService : Service() {
         if (stopProjection) {
             try { currentProjection?.stop() } catch (_: Exception) { }
         }
-        PlaybackCaptureStatus.update(false, "Đã dừng thu âm thanh hệ thống")
+        if (updateStatus) {
+            PlaybackCaptureStatus.update(false, "Đã dừng thu âm thanh hệ thống")
+        }
         stopForeground(STOP_FOREGROUND_REMOVE)
     }
 
@@ -229,7 +243,8 @@ class PlaybackCaptureService : Service() {
     }
 
     override fun onDestroy() {
-        stopCapture()
+        // Preserve a more useful permission/capture error reported before stopSelf().
+        stopCapture(updateStatus = false)
         super.onDestroy()
     }
 
