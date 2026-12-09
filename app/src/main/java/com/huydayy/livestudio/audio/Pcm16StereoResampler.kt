@@ -117,7 +117,7 @@ internal class Pcm16StereoResampler(
         if (pendingFrames == 0) return ShortArray(0)
         val step = inputSampleRate.toDouble() / outputSampleRate.toDouble()
         val remaining = (pendingFrames.toDouble() - sourcePosition).coerceAtLeast(0.0)
-        val frameCapacity = kotlin.math.ceil(remaining / step).toInt().coerceAtLeast(1)
+        val frameCapacity = kotlin.math.ceil(remaining / step - 1e-9).toInt().coerceAtLeast(1)
         val output = ShortArray(frameCapacity * 2)
         var outputFrames = 0
 
