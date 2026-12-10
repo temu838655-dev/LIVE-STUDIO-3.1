@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +38,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -112,16 +115,23 @@ class MainActivity : ComponentActivity() {
             }
             val playlistStore = remember { PlaylistStore(applicationContext) }
             var playlistLoaded by remember { mutableStateOf(false) }
+            var savedPlaylists by remember { mutableStateOf<List<SavedPlaylist>>(emptyList()) }
+            var activePlaylistName by rememberSaveable { mutableStateOf("Playlist 1") }
             var unavailableTrackUris by remember { mutableStateOf<Set<String>>(emptySet()) }
 
             // Load the saved ordered playlist once. Do not overwrite state restored
             // by Android's Activity saved-state mechanism.
             LaunchedEffect(playlistStore) {
-                val savedTracks = playlistStore.load()
-                if (selectedTrackUriStrings.isEmpty() && savedTracks.isNotEmpty()) {
-                    selectedTrackUriStrings = savedTracks.map { it.uri }
-                    selectedTrackNames = savedTracks.map { it.name }
-                    selectedTrackSizeStrings = savedTracks.map { it.sizeBytes?.toString().orEmpty() }
+                val playlists = playlistStore.loadAll()
+                savedPlaylists = playlists
+                val active = playlists.firstOrNull { it.name == activePlaylistName } ?: playlists.firstOrNull()
+                if (active != null) {
+                    activePlaylistName = active.name
+                    if (selectedTrackUriStrings.isEmpty()) {
+                        selectedTrackUriStrings = active.tracks.map { it.uri }
+                        selectedTrackNames = active.tracks.map { it.name }
+                        selectedTrackSizeStrings = active.tracks.map { it.sizeBytes?.toString().orEmpty() }
+                    }
                 }
                 playlistLoaded = true
             }
@@ -146,18 +156,22 @@ class MainActivity : ComponentActivity() {
                 playlistLoaded,
                 selectedTrackUriStrings,
                 selectedTrackNames,
-                selectedTrackSizeStrings
+                selectedTrackSizeStrings,
+                savedPlaylists,
+                activePlaylistName
             ) {
                 if (playlistLoaded) {
-                    val savedTracks = selectedTrackUriStrings.mapIndexed { index, uri ->
+                    val activeTracks = selectedTrackUriStrings.mapIndexed { index, uri ->
                         SavedPlaylistTrack(
                             uri = uri,
                             name = selectedTrackNames.getOrNull(index) ?: "Bản nhạc",
-                            sizeBytes = selectedTrackSizeStrings.getOrNull(index)
-                                ?.toLongOrNull()
+                            sizeBytes = selectedTrackSizeStrings.getOrNull(index)?.toLongOrNull()
                         )
                     }
-                    playlistStore.save(savedTracks)
+                    val updated = savedPlaylists.filterNot { it.name == activePlaylistName } +
+                        SavedPlaylist(activePlaylistName, activeTracks)
+                    savedPlaylists = updated
+                    playlistStore.saveAll(updated)
                 }
             }
             var recordings by remember { mutableStateOf(listStudioRecordings()) }
@@ -286,6 +300,33 @@ class MainActivity : ComponentActivity() {
                         selectedTrackSize = selectedTrackSizes.getOrNull(PlaybackCaptureStatus.localTrackIndex),
                         queuedTrackNames = selectedTrackNames,
                         currentTrackIndex = PlaybackCaptureStatus.localTrackIndex,
+                        savedPlaylistNames = savedPlaylists.map { it.name },
+                        activePlaylistName = activePlaylistName,
+                        onSelectPlaylist = { name ->
+                            if (!PlaybackCaptureStatus.localTrackActive) {
+                                val selected = savedPlaylists.firstOrNull { it.name == name }
+                                if (selected != null) {
+                                    activePlaylistName = selected.name
+                                    selectedTrackUriStrings = selected.tracks.map { it.uri }
+                                    selectedTrackNames = selected.tracks.map { it.name }
+                                    selectedTrackSizeStrings = selected.tracks.map { it.sizeBytes?.toString().orEmpty() }
+                                }
+                            }
+                        },
+                        onSavePlaylist = { rawName ->
+                            val name = rawName.trim().take(40)
+                            if (name.isNotEmpty() && !PlaybackCaptureStatus.localTrackActive) {
+                                activePlaylistName = name
+                                savedPlaylists = savedPlaylists.filterNot { it.name.equals(name, ignoreCase = true) } +
+                                    SavedPlaylist(name, selectedTrackUriStrings.mapIndexed { index, uri ->
+                                        SavedPlaylistTrack(
+                                            uri,
+                                            selectedTrackNames.getOrNull(index) ?: "Bản nhạc",
+                                            selectedTrackSizeStrings.getOrNull(index)?.toLongOrNull()
+                                        )
+                                    })
+                            }
+                        },
                         unavailableTrackCount = unavailableTrackUris.size,
                         canEditPlaylist = !PlaybackCaptureStatus.localTrackActive,
                         onRemoveTrack = { index ->
@@ -517,6 +558,10 @@ private fun StudioDashboard(
     selectedTrackSize: Long?,
     queuedTrackNames: List<String>,
     currentTrackIndex: Int,
+    savedPlaylistNames: List<String>,
+    activePlaylistName: String,
+    onSelectPlaylist: (String) -> Unit,
+    onSavePlaylist: (String) -> Unit,
     unavailableTrackCount: Int,
     canEditPlaylist: Boolean,
     onRemoveTrack: (Int) -> Unit,
@@ -623,6 +668,10 @@ private fun StudioDashboard(
             trackSize = selectedTrackSize,
             queuedTrackNames = queuedTrackNames,
             currentTrackIndex = currentTrackIndex,
+            savedPlaylistNames = savedPlaylistNames,
+            activePlaylistName = activePlaylistName,
+            onSelectPlaylist = onSelectPlaylist,
+            onSavePlaylist = onSavePlaylist,
             unavailableTrackCount = unavailableTrackCount,
             canEditPlaylist = canEditPlaylist,
             onRemoveTrack = onRemoveTrack,
@@ -1105,6 +1154,10 @@ private fun LocalTrackPickerCard(
     trackSize: Long?,
     queuedTrackNames: List<String>,
     currentTrackIndex: Int,
+    savedPlaylistNames: List<String>,
+    activePlaylistName: String,
+    onSelectPlaylist: (String) -> Unit,
+    onSavePlaylist: (String) -> Unit,
     unavailableTrackCount: Int,
     canEditPlaylist: Boolean,
     onRemoveTrack: (Int) -> Unit,
