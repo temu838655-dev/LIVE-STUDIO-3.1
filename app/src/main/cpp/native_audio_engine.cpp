@@ -665,10 +665,15 @@ Java_com_huydayy_livestudio_audio_OboeMixerEngine_nativePushPlaybackPcm16(
             converted[static_cast<size_t>(i)] =
                 static_cast<float>(samples[offset + i]) * kPcmScale;
         }
-        accepted += static_cast<jint>(
+        const jint pushed = static_cast<jint>(
             mixer->pushPlayback(converted.data(), static_cast<uint64_t>(chunk))
         );
-        offset += chunk;
+        accepted += pushed;
+        // The playback ring is bounded. If it accepts only part of this chunk,
+        // stop here and let the Kotlin producer retry from the exact accepted
+        // sample offset after the consumer has freed more capacity.
+        offset += pushed;
+        if (pushed < chunk) break;
     }
 
     env->ReleasePrimitiveArrayCritical(pcm, samples, JNI_ABORT);
