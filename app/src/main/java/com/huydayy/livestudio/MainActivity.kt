@@ -170,7 +170,7 @@ class MainActivity : ComponentActivity() {
                     }
                     val updated = savedPlaylists.filterNot { it.name == activePlaylistName } +
                         SavedPlaylist(activePlaylistName, activeTracks)
-                    savedPlaylists = updated
+                    if (updated != savedPlaylists) savedPlaylists = updated
                     playlistStore.saveAll(updated)
                 }
             }
@@ -1247,7 +1247,6 @@ private fun LocalTrackPickerCard(
                 )
             }
             if (queuedTrackNames.isNotEmpty()) {
-                val upcomingTracks = queuedTrackNames.drop(currentTrackIndex + 1)
                 Text("PLAYLIST • ${queuedTrackNames.size} BÀI • ${(currentTrackIndex + 1).coerceAtMost(queuedTrackNames.size)}/${queuedTrackNames.size}", color = StudioMint, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 queuedTrackNames.forEachIndexed { index, name ->
                     Row(
