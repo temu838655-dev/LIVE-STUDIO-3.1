@@ -1177,6 +1177,8 @@ private fun LocalTrackPickerCard(
 ) {
     var seekDraftMs by remember { mutableStateOf(positionMs.toFloat()) }
     var isSeeking by remember { mutableStateOf(false) }
+    var showSavePlaylistDialog by remember { mutableStateOf(false) }
+    var playlistNameDraft by remember(activePlaylistName) { mutableStateOf(activePlaylistName) }
     LaunchedEffect(positionMs) {
         if (!isSeeking) seekDraftMs = positionMs.toFloat()
     }
@@ -1190,6 +1192,52 @@ private fun LocalTrackPickerCard(
             verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             Text("KARAOKE • NHẠC TỪ ĐIỆN THOẠI", color = StudioMint, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text("ĐANG CHỌN: $activePlaylistName", color = StudioMint, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            if (savedPlaylistNames.isNotEmpty()) {
+                Text("PLAYLIST ĐÃ LƯU", color = StudioMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                savedPlaylistNames.forEach { name ->
+                    OutlinedButton(
+                        onClick = { onSelectPlaylist(name) },
+                        enabled = canEditPlaylist,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(if (name == activePlaylistName) "✓ $name" else name, maxLines = 1)
+                    }
+                }
+            }
+            OutlinedButton(
+                onClick = { playlistNameDraft = activePlaylistName; showSavePlaylistDialog = true },
+                enabled = canEditPlaylist && queuedTrackNames.isNotEmpty(),
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp)
+            ) { Text("LƯU THÀNH PLAYLIST RIÊNG") }
+            if (showSavePlaylistDialog) {
+                AlertDialog(
+                    onDismissRequest = { showSavePlaylistDialog = false },
+                    title = { Text("Lưu playlist") },
+                    text = {
+                        TextField(
+                            value = playlistNameDraft,
+                            onValueChange = { playlistNameDraft = it.take(40) },
+                            singleLine = true,
+                            label = { Text("Tên playlist") }
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                onSavePlaylist(playlistNameDraft)
+                                showSavePlaylistDialog = false
+                            },
+                            enabled = playlistNameDraft.isNotBlank()
+                        ) { Text("LƯU") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showSavePlaylistDialog = false }) { Text("HỦY") }
+                    }
+                )
+            }
             Text(trackName ?: "Chưa chọn bài hát", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             if (unavailableTrackCount > 0) {
                 Text(
