@@ -168,10 +168,15 @@ class MainActivity : ComponentActivity() {
                             sizeBytes = selectedTrackSizeStrings.getOrNull(index)?.toLongOrNull()
                         )
                     }
-                    val updated = savedPlaylists.filterNot { it.name == activePlaylistName } +
-                        SavedPlaylist(activePlaylistName, activeTracks)
-                    if (updated != savedPlaylists) savedPlaylists = updated
-                    playlistStore.saveAll(updated)
+                    val activeAlreadyExists = savedPlaylists.any { it.name == activePlaylistName }
+                    if (activeTracks.isNotEmpty() || activeAlreadyExists) {
+                        val updated = savedPlaylists.filterNot { it.name == activePlaylistName } +
+                            SavedPlaylist(activePlaylistName, activeTracks)
+                        if (updated != savedPlaylists) savedPlaylists = updated
+                        playlistStore.saveAll(updated)
+                    } else {
+                        playlistStore.saveAll(savedPlaylists)
+                    }
                 }
             }
             var recordings by remember { mutableStateOf(listStudioRecordings()) }
@@ -325,6 +330,30 @@ class MainActivity : ComponentActivity() {
                                             selectedTrackSizeStrings.getOrNull(index)?.toLongOrNull()
                                         )
                                     })
+                            }
+                        },
+                        onRenamePlaylist = { oldName, rawNewName ->
+                            val newName = rawNewName.trim().take(40)
+                            if (newName.isNotEmpty() && !PlaybackCaptureStatus.localTrackActive &&
+                                savedPlaylists.none { it.name != oldName && it.name.equals(newName, ignoreCase = true) }
+                            ) {
+                                savedPlaylists = savedPlaylists.map { playlist ->
+                                    if (playlist.name == oldName) playlist.copy(name = newName) else playlist
+                                }
+                                if (activePlaylistName == oldName) activePlaylistName = newName
+                            }
+                        },
+                        onDeletePlaylist = { name ->
+                            if (!PlaybackCaptureStatus.localTrackActive) {
+                                val remaining = savedPlaylists.filterNot { it.name == name }
+                                savedPlaylists = remaining
+                                if (activePlaylistName == name) {
+                                    val replacement = remaining.firstOrNull()
+                                    activePlaylistName = replacement?.name ?: "Playlist 1"
+                                    selectedTrackUriStrings = replacement?.tracks?.map { it.uri }.orEmpty()
+                                    selectedTrackNames = replacement?.tracks?.map { it.name }.orEmpty()
+                                    selectedTrackSizeStrings = replacement?.tracks?.map { it.sizeBytes?.toString().orEmpty() }.orEmpty()
+                                }
                             }
                         },
                         unavailableTrackCount = unavailableTrackUris.size,
@@ -562,6 +591,8 @@ private fun StudioDashboard(
     activePlaylistName: String,
     onSelectPlaylist: (String) -> Unit,
     onSavePlaylist: (String) -> Unit,
+    onRenamePlaylist: (String, String) -> Unit,
+    onDeletePlaylist: (String) -> Unit,
     unavailableTrackCount: Int,
     canEditPlaylist: Boolean,
     onRemoveTrack: (Int) -> Unit,
@@ -672,6 +703,8 @@ private fun StudioDashboard(
             activePlaylistName = activePlaylistName,
             onSelectPlaylist = onSelectPlaylist,
             onSavePlaylist = onSavePlaylist,
+            onRenamePlaylist = onRenamePlaylist,
+            onDeletePlaylist = onDeletePlaylist,
             unavailableTrackCount = unavailableTrackCount,
             canEditPlaylist = canEditPlaylist,
             onRemoveTrack = onRemoveTrack,
@@ -1158,6 +1191,8 @@ private fun LocalTrackPickerCard(
     activePlaylistName: String,
     onSelectPlaylist: (String) -> Unit,
     onSavePlaylist: (String) -> Unit,
+    onRenamePlaylist: (String, String) -> Unit,
+    onDeletePlaylist: (String) -> Unit,
     unavailableTrackCount: Int,
     canEditPlaylist: Boolean,
     onRemoveTrack: (Int) -> Unit,
@@ -1178,6 +1213,10 @@ private fun LocalTrackPickerCard(
     var seekDraftMs by remember { mutableStateOf(positionMs.toFloat()) }
     var isSeeking by remember { mutableStateOf(false) }
     var showSavePlaylistDialog by remember { mutableStateOf(false) }
+    var showRenamePlaylistDialog by remember { mutableStateOf(false) }
+    var renameTargetName by remember { mutableStateOf("") }
+    var renameDraft by remember { mutableStateOf("") }
+    var deleteTargetName by remember { mutableStateOf<String?>(null) }
     var playlistNameDraft by remember(activePlaylistName) { mutableStateOf(activePlaylistName) }
     LaunchedEffect(positionMs) {
         if (!isSeeking) seekDraftMs = positionMs.toFloat()
@@ -1196,13 +1235,31 @@ private fun LocalTrackPickerCard(
             if (savedPlaylistNames.isNotEmpty()) {
                 Text("PLAYLIST ĐÃ LƯU", color = StudioMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 savedPlaylistNames.forEach { name ->
-                    OutlinedButton(
-                        onClick = { onSelectPlaylist(name) },
-                        enabled = canEditPlaylist,
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(if (name == activePlaylistName) "✓ $name" else name, maxLines = 1)
+                        OutlinedButton(
+                            onClick = { onSelectPlaylist(name) },
+                            enabled = canEditPlaylist,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(if (name == activePlaylistName) "✓ $name" else name, maxLines = 1)
+                        }
+                        TextButton(
+                            onClick = {
+                                renameTargetName = name
+                                renameDraft = name
+                                showRenamePlaylistDialog = true
+                            },
+                            enabled = canEditPlaylist
+                        ) { Text("ĐỔI TÊN") }
+                        TextButton(
+                            onClick = { deleteTargetName = name },
+                            enabled = canEditPlaylist
+                        ) { Text("XÓA", color = Color(0xFFFF8A8A)) }
                     }
                 }
             }
@@ -1212,6 +1269,51 @@ private fun LocalTrackPickerCard(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(10.dp)
             ) { Text("LƯU THÀNH PLAYLIST RIÊNG") }
+            if (showRenamePlaylistDialog) {
+                AlertDialog(
+                    onDismissRequest = { showRenamePlaylistDialog = false },
+                    title = { Text("Đổi tên playlist") },
+                    text = {
+                        TextField(
+                            value = renameDraft,
+                            onValueChange = { renameDraft = it.take(40) },
+                            singleLine = true,
+                            label = { Text("Tên mới") }
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                onRenamePlaylist(renameTargetName, renameDraft)
+                                showRenamePlaylistDialog = false
+                            },
+                            enabled = renameDraft.isNotBlank() &&
+                                !savedPlaylistNames.any { it != renameTargetName && it.equals(renameDraft.trim(), ignoreCase = true) }
+                        ) { Text("LƯU TÊN") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showRenamePlaylistDialog = false }) { Text("HỦY") }
+                    }
+                )
+            }
+            deleteTargetName?.let { name ->
+                AlertDialog(
+                    onDismissRequest = { deleteTargetName = null },
+                    title = { Text("Xóa playlist?") },
+                    text = { Text("Playlist “$name” và danh sách bài bên trong sẽ bị xóa khỏi ứng dụng. File nhạc gốc không bị xóa.") },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                onDeletePlaylist(name)
+                                deleteTargetName = null
+                            }
+                        ) { Text("XÓA PLAYLIST", color = Color(0xFFFF8A8A)) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { deleteTargetName = null }) { Text("GIỮ LẠI") }
+                    }
+                )
+            }
             if (showSavePlaylistDialog) {
                 AlertDialog(
                     onDismissRequest = { showSavePlaylistDialog = false },
