@@ -14,6 +14,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -1234,32 +1235,40 @@ private fun LocalTrackPickerCard(
             Text("ĐANG CHỌN: $activePlaylistName", color = StudioMint, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             if (savedPlaylistNames.isNotEmpty()) {
                 Text("PLAYLIST ĐÃ LƯU", color = StudioMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                savedPlaylistNames.forEach { name ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            onClick = { onSelectPlaylist(name) },
-                            enabled = canEditPlaylist,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    savedPlaylistNames.forEach { name ->
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(0.dp)
                         ) {
-                            Text(if (name == activePlaylistName) "✓ $name" else name, maxLines = 1)
+                            OutlinedButton(
+                                onClick = { onSelectPlaylist(name) },
+                                enabled = canEditPlaylist,
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text(if (name == activePlaylistName) "✓ $name" else name, maxLines = 1)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                TextButton(
+                                    onClick = {
+                                        renameTargetName = name
+                                        renameDraft = name
+                                        showRenamePlaylistDialog = true
+                                    },
+                                    enabled = canEditPlaylist
+                                ) { Text("ĐỔI TÊN", fontSize = 9.sp) }
+                                TextButton(
+                                    onClick = { deleteTargetName = name },
+                                    enabled = canEditPlaylist
+                                ) { Text("XÓA", color = Color(0xFFFF8A8A), fontSize = 9.sp) }
+                            }
                         }
-                        TextButton(
-                            onClick = {
-                                renameTargetName = name
-                                renameDraft = name
-                                showRenamePlaylistDialog = true
-                            },
-                            enabled = canEditPlaylist
-                        ) { Text("ĐỔI TÊN") }
-                        TextButton(
-                            onClick = { deleteTargetName = name },
-                            enabled = canEditPlaylist
-                        ) { Text("XÓA", color = Color(0xFFFF8A8A)) }
                     }
                 }
             }
