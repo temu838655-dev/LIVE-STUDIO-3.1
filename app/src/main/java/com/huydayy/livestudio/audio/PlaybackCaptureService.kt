@@ -596,12 +596,13 @@ class PlaybackCaptureService : Service() {
                         // Oboe ring is temporarily full, retry the exact remainder
                         // instead of silently dropping the tail of this read.
                         while (offset < stereoSampleCount && running && targetMixer != null) {
-                            val remaining = if (offset == 0) {
+                            val remainingCount = stereoSampleCount - offset
+                            val remaining = if (offset == 0 && remainingCount == samples.size) {
                                 samples
                             } else {
                                 samples.copyOfRange(offset, stereoSampleCount)
                             }
-                            val written = targetMixer.pushPlaybackPcm16(remaining, remaining.size)
+                            val written = targetMixer.pushPlaybackPcm16(remaining, remainingCount)
                             if (written > 0) {
                                 offset += written
                                 accepted += written
