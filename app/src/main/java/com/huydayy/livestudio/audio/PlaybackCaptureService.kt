@@ -589,10 +589,30 @@ class PlaybackCaptureService : Service() {
                         // Keep interleaved stereo frames aligned; discard a possible
                         // incomplete trailing channel sample rather than shifting L/R.
                         val stereoSampleCount = count - (count % CHANNELS)
-                        val accepted = if (stereoSampleCount > 0) {
-                            mixer?.pushPlaybackPcm16(samples, stereoSampleCount) ?: 0
-                        } else {
-                            0
+                        var accepted = 0
+                        var offset = 0
+                        val targetMixer = mixer
+                        // AudioRecord is a real-time producer too: if the bounded
+                        // Oboe ring is temporarily full, retry the exact remainder
+                        // instead of silently dropping the tail of this read.
+                        while (offset < stereoSampleCount && running && targetMixer != null) {
+                            val remaining = if (offset == 0) {
+                                samples
+                            } else {
+                                samples.copyOfRange(offset, stereoSampleCount)
+                            }
+                            val written = targetMixer.pushPlaybackPcm16(remaining, remaining.size)
+                            if (written > 0) {
+                                offset += written
+                                accepted += written
+                            } else {
+                                try {
+                                    Thread.sleep(2)
+                                } catch (_: InterruptedException) {
+                                    Thread.currentThread().interrupt()
+                                    break
+                                }
+                            }
                         }
                         droppedSamples += (count - accepted).coerceAtLeast(0)
                         var sumSquares = 0.0
