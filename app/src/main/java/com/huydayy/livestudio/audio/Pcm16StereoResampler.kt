@@ -41,7 +41,10 @@ internal class Pcm16StereoResampler(
         inputSampleRate = sampleRate
         inputChannels = channelCount
 
-        val completeSamples = input.size - input.size % channelCount
+        require(input.size % channelCount == 0) {
+            "PCM buffer phải chứa đầy đủ frame cho $channelCount kênh"
+        }
+        val completeSamples = input.size
         val newFrames = completeSamples / channelCount
         if (newFrames == 0) return ShortArray(0)
 
