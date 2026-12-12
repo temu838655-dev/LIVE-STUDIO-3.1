@@ -46,6 +46,23 @@ class PcmBlockQueueTest {
         assertTrue(queue.poll(0) is PcmBlockQueue.Item.EndOfStream)
     }
 
+    @Test fun clampsInvalidProgressValuesToNonNegative() {
+        val queue = PcmBlockQueue()
+        assertTrue(queue.offerProgress(-10L, -1L))
+        val progress = queue.poll(0) as PcmBlockQueue.Item.Progress
+        assertEquals(0L, progress.positionMs)
+        assertEquals(0L, progress.durationMs)
+    }
+
+    @Test fun progressMarkersRespectTheSameBoundedCapacityAsPcm() {
+        val queue = PcmBlockQueue(capacity = 1)
+        assertTrue(queue.offerProgress(500L, 5_000L))
+        assertFalse(queue.offerEnd(keepProducing = { false }))
+        assertEquals(1, queue.bufferedBlocks)
+        assertTrue(queue.poll(0) is PcmBlockQueue.Item.Progress)
+        assertTrue(queue.offerEnd())
+    }
+
     @Test fun transportsEndOfStreamAndFailureMarkers() {
         val queue = PcmBlockQueue()
         assertTrue(queue.offerEnd())
