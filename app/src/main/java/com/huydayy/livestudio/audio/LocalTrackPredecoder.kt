@@ -57,7 +57,9 @@ internal class LocalTrackPredecoder(
         val resampler = Pcm16StereoResampler(48_000)
         var hasFormat = false
         try {
-            Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+            // Predecode is speculative work; never let it compete with the real-time
+            // Oboe callback or the active track's decoder at audio-thread priority.
+            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
             MediaCodecTrackDecoder(appContext, uri).decode(
                 shouldContinue = { !cancelled.get() && !Thread.currentThread().isInterrupted },
                 onFormat = {
