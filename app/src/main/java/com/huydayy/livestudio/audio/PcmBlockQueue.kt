@@ -26,6 +26,9 @@ internal class PcmBlockQueue(capacity: Int = DEFAULT_CAPACITY) {
 
     /** Splits large PCM buffers and blocks the producer when the bounded queue is full. */
     fun offerPcm(samples: ShortArray, keepProducing: () -> Boolean = { true }): Boolean {
+        require(samples.size % CHANNELS == 0) {
+            "Interleaved stereo PCM must contain complete frames"
+        }
         var offset = 0
         while (offset < samples.size) {
             if (cancelled.get() || !keepProducing()) return false
@@ -49,7 +52,13 @@ internal class PcmBlockQueue(capacity: Int = DEFAULT_CAPACITY) {
     fun poll(timeoutMs: Long = DEFAULT_POLL_MS): Item? {
         require(timeoutMs >= 0L)
         if (cancelled.get()) return null
-        return queue.poll(timeoutMs, TimeUnit.MILLISECONDS)
+        return try {
+            queue.poll(timeoutMs, TimeUnit.MILLISECONDS)
+                ?.takeUnless { cancelled.get() }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            null
+        }
     }
 
     /** Releases blocked producers and discards queued PCM. */
@@ -60,7 +69,18 @@ internal class PcmBlockQueue(capacity: Int = DEFAULT_CAPACITY) {
 
     private fun offer(item: Item, keepProducing: () -> Boolean): Boolean {
         while (!cancelled.get() && keepProducing()) {
-            if (queue.offer(item, OFFER_POLL_MS, TimeUnit.MILLISECONDS)) return true
+            try {
+                if (queue.offer(item, OFFER_POLL_MS, TimeUnit.MILLISECONDS)) {
+                    if (cancelled.get()) {
+                        queue.remove(item)
+                        return false
+                    }
+                    return true
+                }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return false
+            }
         }
         return false
     }
