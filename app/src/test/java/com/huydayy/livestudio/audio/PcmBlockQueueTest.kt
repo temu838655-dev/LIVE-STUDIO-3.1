@@ -5,6 +5,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class PcmBlockQueueTest {
     @Test fun splitsPcmIntoBoundedStereoAlignedBlocks() {
@@ -47,6 +50,37 @@ class PcmBlockQueueTest {
         assertNull(queue.poll(0))
         assertFalse(queue.offerPcm(shortArrayOf(3, 4)))
         assertFalse(queue.offerEnd())
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsIncompleteStereoFrames() {
+        PcmBlockQueue().offerPcm(shortArrayOf(1, 2, 3))
+    }
+
+    @Test
+    fun cancellationUnblocksAProducerWaitingForCapacity() {
+        val queue = PcmBlockQueue(capacity = 1)
+        val firstAccepted = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        val result = AtomicBoolean(true)
+
+        val producer = Thread {
+            val first = queue.offerPcm(ShortArray(1_920))
+            firstAccepted.countDown()
+            val second = queue.offerPcm(ShortArray(1_920))
+            result.set(first && second)
+            finished.countDown()
+        }
+        producer.start()
+
+        assertTrue(firstAccepted.await(1, TimeUnit.SECONDS))
+        assertEquals(1, queue.bufferedBlocks)
+        queue.cancel()
+        assertTrue(finished.await(1, TimeUnit.SECONDS))
+        producer.join(1_000)
+        assertFalse(producer.isAlive)
+        assertFalse(result.get())
+        assertEquals(0, queue.bufferedBlocks)
     }
 
     @Test(expected = IllegalArgumentException::class)
