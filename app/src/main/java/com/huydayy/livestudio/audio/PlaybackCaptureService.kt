@@ -676,15 +676,36 @@ class PlaybackCaptureService : Service() {
         localTrackQueue.clear()
         try { recorder?.stop() } catch (_: Exception) { }
         val captureThread = worker
+        val currentMixer = mixer
+        mixer = null
         if (captureThread != null && captureThread !== Thread.currentThread()) {
             try { captureThread.join(500) } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             }
         }
-        releaseRecorder()
-        val currentMixer = mixer
-        mixer = null
-        try { currentMixer?.close() } catch (_: Exception) { }
+        if (captureThread?.isAlive == true && captureThread !== Thread.currentThread()) {
+            // A MediaCodec/AudioRecord worker can outlive the short main-thread
+            // shutdown wait. Keep the native mixer alive until that worker has
+            // exited; closing it early can race a final PCM push or WAV drain.
+            Thread({
+                var interrupted = false
+                while (captureThread.isAlive) {
+                    try {
+                        captureThread.join()
+                    } catch (_: InterruptedException) {
+                        interrupted = true
+                    }
+                }
+                try { currentMixer?.close() } catch (_: Exception) { }
+                if (interrupted) Thread.currentThread().interrupt()
+            }, "LiveStudio-AudioShutdown").apply {
+                isDaemon = true
+                start()
+            }
+        } else {
+            releaseRecorder()
+            try { currentMixer?.close() } catch (_: Exception) { }
+        }
         val currentProjection = projection
         projection = null
         if (stopProjection) {
