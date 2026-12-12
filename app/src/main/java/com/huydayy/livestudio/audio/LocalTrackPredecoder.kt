@@ -54,10 +54,10 @@ internal class LocalTrackPredecoder(
     }
 
     private fun decodeAhead() {
-        Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
         val resampler = Pcm16StereoResampler(48_000)
         var hasFormat = false
         try {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
             MediaCodecTrackDecoder(appContext, uri).decode(
                 shouldContinue = { !cancelled.get() && !Thread.currentThread().isInterrupted },
                 onFormat = {
@@ -76,6 +76,11 @@ internal class LocalTrackPredecoder(
                         if (converted.isNotEmpty()) {
                             queue.offerPcm(converted) { !cancelled.get() }
                         }
+                    }
+                },
+                onProgress = { positionMs, durationMs ->
+                    if (!cancelled.get()) {
+                        queue.offerProgress(positionMs, durationMs) { !cancelled.get() }
                     }
                 }
             )
