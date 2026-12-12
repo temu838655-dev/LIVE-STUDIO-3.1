@@ -14,6 +14,7 @@ internal class PcmBlockQueue(capacity: Int = DEFAULT_CAPACITY) {
 
     sealed class Item {
         data class Pcm(val samples: ShortArray) : Item()
+        data class Progress(val positionMs: Long, val durationMs: Long) : Item()
         object EndOfStream : Item()
         data class Failure(val message: String) : Item()
     }
@@ -41,6 +42,16 @@ internal class PcmBlockQueue(capacity: Int = DEFAULT_CAPACITY) {
         }
         return true
     }
+
+    /** Keeps decoder progress ordered behind the PCM already decoded. */
+    fun offerProgress(
+        positionMs: Long,
+        durationMs: Long,
+        keepProducing: () -> Boolean = { true }
+    ): Boolean = offer(
+        Item.Progress(positionMs.coerceAtLeast(0L), durationMs.coerceAtLeast(0L)),
+        keepProducing
+    )
 
     fun offerEnd(keepProducing: () -> Boolean = { true }): Boolean =
         offer(Item.EndOfStream, keepProducing)
