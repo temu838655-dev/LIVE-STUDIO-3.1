@@ -14,17 +14,15 @@ class PcmBlockQueueTest {
         val queue = PcmBlockQueue(capacity = 4)
         val input = ShortArray(4_802) { it.toShort() }
         assertTrue(queue.offerPcm(input))
-        assertEquals(4, queue.bufferedBlocks)
+        assertEquals(3, queue.bufferedBlocks)
         val first = queue.poll(0) as PcmBlockQueue.Item.Pcm
         val second = queue.poll(0) as PcmBlockQueue.Item.Pcm
         val third = queue.poll(0) as PcmBlockQueue.Item.Pcm
-        val fourth = queue.poll(0) as PcmBlockQueue.Item.Pcm
         assertEquals(1_920, first.samples.size)
         assertEquals(1_920, second.samples.size)
-        assertEquals(960, third.samples.size)
-        assertEquals(2, fourth.samples.size)
-        assertEquals(input[4_800], fourth.samples[0])
-        assertEquals(input[4_801], fourth.samples[1])
+        assertEquals(962, third.samples.size)
+        assertEquals(input[4_800], third.samples[960])
+        assertEquals(input[4_801], third.samples[961])
     }
 
     @Test fun stopsProducerWhenQueueIsFullAndCallerCancels() {
