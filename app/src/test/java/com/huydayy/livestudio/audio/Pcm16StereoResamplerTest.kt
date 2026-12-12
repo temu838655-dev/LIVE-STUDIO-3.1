@@ -103,6 +103,14 @@ class Pcm16StereoResamplerTest {
     }
 
     @Test
+    fun rejectsIncompleteInterleavedStereoFrameInsteadOfSilentlyDroppingChannel() {
+        val resampler = Pcm16StereoResampler()
+        assertThrows(IllegalArgumentException::class.java) {
+            resampler.convert(shortArrayOf(100, -100, 200), 48_000, 2)
+        }
+    }
+
+    @Test
     fun rejectsUnsupportedChannelLayoutsAndFormatChanges() {
         val resampler = Pcm16StereoResampler()
         assertThrows(IllegalArgumentException::class.java) {
