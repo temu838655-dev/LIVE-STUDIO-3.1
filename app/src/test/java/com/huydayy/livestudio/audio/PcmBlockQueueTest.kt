@@ -33,6 +33,19 @@ class PcmBlockQueueTest {
         assertEquals(2, queue.bufferedBlocks)
     }
 
+    @Test fun keepsProgressMarkersOrderedAfterPreviouslyDecodedPcm() {
+        val queue = PcmBlockQueue(capacity = 3)
+        assertTrue(queue.offerPcm(shortArrayOf(10, 20)))
+        assertTrue(queue.offerProgress(1_250, 9_000))
+        assertTrue(queue.offerEnd())
+
+        assertTrue(queue.poll(0) is PcmBlockQueue.Item.Pcm)
+        val progress = queue.poll(0) as PcmBlockQueue.Item.Progress
+        assertEquals(1_250L, progress.positionMs)
+        assertEquals(9_000L, progress.durationMs)
+        assertTrue(queue.poll(0) is PcmBlockQueue.Item.EndOfStream)
+    }
+
     @Test fun transportsEndOfStreamAndFailureMarkers() {
         val queue = PcmBlockQueue()
         assertTrue(queue.offerEnd())
